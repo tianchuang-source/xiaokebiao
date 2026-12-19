@@ -75,6 +75,8 @@ public class HtmlImporter {
     /** 多路识别：表格结构 + 逐表、表格文字分列、页面文字分列，结果并集去重 */
     public static ArrayList<Item> parseAll(String html, String text) {
         ArrayList<Item> out = parseHtml(html);
+        // 竖表（一行一门课：课程/星期/节次/周次/教师/地点）单独走列名对齐
+        out = union(out, parseListTable(html));
         out = union(out, parseGridText(toText(html == null ? "" : html)));
         out = union(out, parseGridText(text));
         out = union(out, parseCardText(text));
@@ -566,6 +568,36 @@ public class HtmlImporter {
             }
         }
 
+        // 纯文字课表（iframe innerText / 复制粘贴）里，一门课常被压成一行：
+        // “高等数学A 张建国 1-16周 教三楼201” —— 空格就是字段边界，再去掉周次后逐个认。
+        if (it.room.isEmpty() || it.teacher.isEmpty()) {
+            String rest = bodyText
+                    .replaceAll(WEEKTOK.pattern(), " ")
+                    .replaceAll("[（(]\\s*\\d{1,2}\\s*[-–—~至]\\s*\\d{1,2}\\s*节\\s*[)）]", " ")
+                    .replace("节", " ");
+            String[] toks = rest.split("[\\s/／,，;；|]+");
+            for (int i = 0; i < toks.length; i++) {
+                String tok = toks[i].trim();
+                if (tok.length() == 0 || tok.length() > 24) continue;
+                if (it.room.isEmpty() && ROOM.matcher(tok).find()) { it.room = tok; continue; }
+                if (it.teacher.isEmpty() && TEACHER.matcher(tok).matches()) it.teacher = tok;
+            }
+        }
+        // 课名后面黏着教师名（单行写法）：把末尾 2-4 个汉字拆成教师
+        if (it.teacher.isEmpty() && it.name.indexOf(' ') > 0) {
+            String[] ps = it.name.split("\\s+");
+            String tail = ps[ps.length - 1];
+            if (ps.length >= 2 && tail.matches("[\\u4e00-\\u9fa5]{2,4}") && !isSubjectWord(tail)) {
+                StringBuilder nb = new StringBuilder();
+                for (int i = 0; i < ps.length - 1; i++) {
+                    if (nb.length() > 0) nb.append(' ');
+                    nb.append(ps[i]);
+                }
+                it.name = nb.toString();
+                it.teacher = tail;
+            }
+        }
+
         // 周次：整段里找，找不到再退回整行
         String weeks = findWeeks(bodyText);
         if (weeks == null) weeks = findWeeks(firstLine);
@@ -587,6 +619,15 @@ public class HtmlImporter {
             it.teacher = "";
         }
         return it;
+    }
+
+    /** 常见学科词：不能被当成教师名拆走 */
+    private static boolean isSubjectWord(String s) {
+        String[] w = {"英语", "数学", "物理", "化学", "体育", "思政", "历史", "地理", "生物",
+                "语文", "高数", "线代", "概论", "原理", "实验", "设计", "基础", "技术",
+                "工程", "材料", "力学", "导论", "听说", "读写", "翻译"};
+        for (int i = 0; i < w.length; i++) if (w[i].equals(s)) return true;
+        return false;
     }
 
     /** 单元格内自带的节次，如 (5-6节) / 第9-10节 / 第5节；没有则 null */
@@ -644,6 +685,106 @@ public class HtmlImporter {
         r = r.replaceAll("^\\d{1,2}[、.．)）]\\s*", "");
         r = r.replaceAll("[*＊]+$", "");
         return r.trim();
+    }
+
+    /* ---------------- 竖表：一行一门课 ---------------- */
+
+    /**
+     * 有的教务系统（强智的“课表列表”、部分学校的查询结果页）不是“星期×节次”的网格，
+     * 而是一行一门课：课程名称 | 星期 | 节次 | 周次 | 教师 | 地点。
+     * 这种表按列名对齐直接读，比套网格解析稳。
+     */
+    static ArrayList<Item> parseListTable(String html) {
+        ArrayList<Item> out = new ArrayList<Item>();
+        if (html == null) return out;
+        ArrayList<String> tables = splitTables(html);
+        for (String tb : tables) {
+            ArrayList<Row> rows = new ArrayList<Row>();
+            Matcher rm = ROW.matcher(tb);
+            while (rm.find()) {
+                Row row = new Row();
+                Matcher cm = CELL.matcher(rm.group(1));
+                while (cm.find()) {
+                    Cell c = new Cell();
+                    c.text = toText(cm.group(3));
+                    row.cells.add(c);
+                }
+                if (!row.cells.isEmpty()) rows.add(row);
+            }
+            if (rows.size() < 2) continue;
+
+            // 找列头行：同时出现“课程”和“节次”、并且还有星期/周次字样
+            int hi = -1;
+            int[] col = null;
+            for (int i = 0; i < Math.min(rows.size(), 6); i++) {
+                ArrayList<Cell> cs = rows.get(i).cells;
+                int cName = -1, cDay = -1, cPer = -1, cWeek = -1, cTea = -1, cRoom = -1;
+                for (int j = 0; j < cs.size(); j++) {
+                    String t = cs.get(j).text.replaceAll("\\s", "");
+                    if (t.length() > 8) continue;
+                    if (cName < 0 && t.matches(".*(课程名称|课程名|课程|科目).*")) cName = j;
+                    else if (cDay < 0 && t.matches(".*(星期|周几|上课日).*")) cDay = j;
+                    else if (cPer < 0 && t.matches(".*(节次|节).*")) cPer = j;
+                    else if (cWeek < 0 && t.matches(".*(周次|周数|上课周).*")) cWeek = j;
+                    else if (cTea < 0 && t.matches(".*(教师|老师|任课).*")) cTea = j;
+                    else if (cRoom < 0 && t.matches(".*(地点|教室|场地|上课地点).*")) cRoom = j;
+                }
+                if (cName >= 0 && (cDay >= 0 || cPer >= 0)) {
+                    hi = i;
+                    col = new int[]{cName, cDay, cPer, cWeek, cTea, cRoom};
+                    break;
+                }
+            }
+            if (hi < 0) continue;
+
+            for (int r = hi + 1; r < rows.size(); r++) {
+                ArrayList<Cell> cs = rows.get(r).cells;
+                String name = at(cs, col[0]);
+                if (name.length() == 0) continue;
+                int day = col[1] >= 0 ? dayOf(at(cs, col[1])) : 0;
+                if (day <= 0) day = numDay(at(cs, col[1]));
+                int[] pr = col[2] >= 0 ? periodsOf(at(cs, col[2])) : null;
+                if (day < 1 || day > 7 || pr == null) continue;
+                String nm = cleanName(name);
+                if (nm.length() < 2 || nm.length() > 40) continue;
+                if (LEGEND.matcher(nm).matches()) continue;
+                Item it = new Item();
+                it.name = nm;
+                it.day = day;
+                it.start = Math.max(1, pr[0]);
+                it.end = Math.max(it.start, pr[1]);
+                it.weekSpec = col[3] >= 0 ? weekSpec(at(cs, col[3])) : "1-30";
+                it.teacher = col[4] >= 0 ? at(cs, col[4]) : "";
+                it.room = col[5] >= 0 ? at(cs, col[5]) : "";
+                out.add(it);
+            }
+        }
+        return dedupe(out);
+    }
+
+    private static String at(ArrayList<Cell> cs, int i) {
+        if (i < 0 || i >= cs.size()) return "";
+        String s = cs.get(i).text;
+        return s == null ? "" : s.trim();
+    }
+
+    /** 列里的“星期”值可能写成 3 / 周三 / 星期三 */
+    private static int numDay(String s) {
+        if (s == null) return 0;
+        Matcher m = Pattern.compile("^\\s*([1-7])\\s*$").matcher(s);
+        return m.find() ? parseInt(m.group(1), 0) : 0;
+    }
+
+    /** 列里的周次：“1-16周” / “1-16” / “1-8,10-16周(双)” */
+    static String weekSpec(String s) {
+        if (s == null) return "1-30";
+        String t = s.replaceAll("\\s", "");
+        Matcher m = WEEKTOK.matcher(t);
+        if (m.find()) return m.group();
+        boolean odd = t.contains("单"), even = t.contains("双");
+        String n = t.replaceAll("[^\\d,\\-]", "");
+        if (n.length() == 0) return "1-30";
+        return n + (odd ? "(单)" : even ? "(双)" : "");
     }
 
     /* ---------------- 清洗 ---------------- */

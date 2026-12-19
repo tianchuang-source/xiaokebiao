@@ -136,7 +136,30 @@ public class JwActivity extends Activity {
                     + "if(b.kb2&&b.kb2.length>40)k2+=b.kb2;"
                     + "if(b.kb3&&b.kb3.length>40)k3+=b.kb3;"
                     + "if(kb.length===0&&b.kb&&b.kb.length>40)kb=b.kb;}catch(e){}}}catch(e){}"
-                    + "return JSON.stringify({h:h,t:t,kb:kb,kb2:k2,kb3:k3,fr:n,url:location.href});})()";
+                    + "return JSON.stringify({h:h,t:t,kb:kb,kb2:k2,kb3:k3,fr:n,url:location.href,"
+                    + "j:(window.__kbJ||[]).join('\\n')});})()";
+
+    /**
+     * 注入 XHR / fetch 钩子：教务系统（正方、强智等）的课表大多是先拿一段 JSON 再画表格，
+     * 把这批 JSON 存起来，DOM 抓不全时用它兜底。同一页面只注入一次。
+     */
+    private static final String JS_HOOK =
+            "(function(){if(window.__kbHooked)return '1';window.__kbHooked=1;window.__kbJ=[];"
+                    + "function keep(u,t){try{if(!t||t.length<20)return;"
+                    + "if(!/课程|kcmc|xqj|zcd|kbList|节次|周次|kcmcDisplay/i.test(t))return;"
+                    + "if(window.__kbJ.length>6)window.__kbJ.shift();"
+                    + "window.__kbJ.push('URL:'+String(u||'').slice(0,300)+'\\n'+t.slice(0,200000));"
+                    + "}catch(e){}}"
+                    + "try{var op=XMLHttpRequest.prototype.open,sd=XMLHttpRequest.prototype.send;"
+                    + "XMLHttpRequest.prototype.open=function(m,u){try{this.__u=u;}catch(e){}return op.apply(this,arguments);};"
+                    + "XMLHttpRequest.prototype.send=function(){var x=this;try{"
+                    + "x.addEventListener('load',function(){try{keep(x.__u,x.responseText);}catch(e){}});"
+                    + "}catch(e){}return sd.apply(this,arguments);};}catch(e){}"
+                    + "try{if(window.fetch){var f=window.fetch;window.fetch=function(){"
+                    + "var u=(arguments[0]&&arguments[0].url)||arguments[0];"
+                    + "return f.apply(this,arguments).then(function(r){try{r.clone().text().then("
+                    + "function(t){keep(u,t);});}catch(e){}return r;});};}}catch(e){}"
+                    + "return '1';})()";
 
     /** 正方课表页自带“输出PDF/导出PDF/打印”，点它比解析表格更准 */
     private static final String JS_PDF =
@@ -164,6 +187,8 @@ public class JwActivity extends Activity {
 
         String last = sp.getString("url", "");
         if (last.length() == 0) last = PRESET;
+        String school = sp.getString("school", "");
+        if (school.length() > 0) setTitle("教务系统导入 · " + school);
         urlEt.setText(last);
         load(last);
     }
@@ -197,6 +222,13 @@ public class JwActivity extends Activity {
         TextView title = tv("教务系统导入", 16, INK, true);
         top.addView(title, new LinearLayout.LayoutParams(0, WRAP, 1f));
 
+        TextView school = tv("学校", 12.5f, BLUE, true);
+        school.setPadding(dp(8), dp(6), dp(4), dp(6));
+        school.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { pickSchool(); }
+        });
+        top.addView(school);
+
         TextView refresh = tv("刷新", 12.5f, BLUE, true);
         refresh.setPadding(dp(8), dp(6), dp(4), dp(6));
         refresh.setOnClickListener(new View.OnClickListener() {
@@ -219,7 +251,7 @@ public class JwActivity extends Activity {
         urlRow.setPadding(dp(12), 0, dp(12), dp(6));
 
         urlEt = new EditText(this);
-        urlEt.setHint("教务系统网址，已预置 河北北方学院 jw.hebeinu.edu.cn");
+        urlEt.setHint("教务系统网址 / 学校域名，点右上角「学校」可直接选");
         urlEt.setTextSize(13);
         urlEt.setSingleLine(true);
         urlEt.setTextColor(INK);
@@ -237,10 +269,8 @@ public class JwActivity extends Activity {
         open.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 String u = urlEt.getText().toString().trim();
-                if (u.length() == 0) { toast("先输入教务系统网址"); return; }
-                if (!u.startsWith("http://") && !u.startsWith("https://")) u = "http://" + u;
-                urlEt.setText(u);
-                load(u);
+                if (u.length() == 0) { toast("先输入教务系统网址，或点右上角「学校」选一个"); return; }
+                openSmart(u);
             }
         });
         urlRow.addView(open);
@@ -282,8 +312,15 @@ public class JwActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView v, String u, android.graphics.Bitmap fav) {
+                // 尽早注入钩子，才能接住课表 JSON
+                v.evaluateJavascript(JS_HOOK, null);
+            }
+
+            @Override
             public void onPageFinished(WebView v, String u) {
                 bar.setVisibility(View.GONE);
+                v.evaluateJavascript(JS_HOOK, null);
                 if (u != null && !u.startsWith("data:")) {
                     sp.edit().putString("url", urlEt.getText().toString().trim()).apply();
                 }
@@ -362,6 +399,94 @@ public class JwActivity extends Activity {
         status.setText("① 登录教务系统　② 打开课表页　③ 导入本页课表");
     }
 
+    /* ---------------- 多院校：选学校 / 自动找入口 ---------------- */
+
+    /** 内置院校清单 + 手动输入；清单外的学校靠“输入域名自动找入口” */
+    private void pickSchool() {
+        final ArrayList<SchoolPresets.S> list = SchoolPresets.all();
+        final String[] names = new String[list.size() + 1];
+        names[0] = "清单里没有？手动输入学校网址";
+        for (int i = 0; i < list.size(); i++) {
+            SchoolPresets.S s = list.get(i);
+            names[i + 1] = s.name + "（" + s.vendor + "）";
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("选择学校")
+                .setItems(names, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int i) {
+                        if (i == 0) {
+                            urlEt.requestFocus();
+                            toast("填学校域名即可，例如 xxx.edu.cn，点「打开」会自动找入口");
+                            return;
+                        }
+                        SchoolPresets.S s = list.get(i - 1);
+                        sp.edit().putString("school", s.name).apply();
+                        load(s.url);
+                        status.setText(s.name + " · " + s.vendor + "\n" + s.note);
+                    }
+                })
+                .setNeutralButton("说明", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int i) {
+                        new AlertDialog.Builder(JwActivity.this)
+                                .setTitle("支持哪些学校")
+                                .setMessage(SchoolPresets.tip())
+                                .setPositiveButton("知道了", null)
+                                .show();
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    /**
+     * 打开入口：没有 http 前缀自动补；只给了域名时，后台依次试
+     * “原地址 / jw.子域 / /jwglxt / /jsxsd”，谁先能打开就进谁。
+     */
+    private void openSmart(String input) {
+        final ArrayList<String> cs = SchoolPresets.entryCandidates(input);
+        if (cs.isEmpty()) { toast("网址看不懂，检查一下"); return; }
+        if (cs.size() == 1) { load(cs.get(0)); return; }
+        toast("正在找这所学校的教务入口…");
+        status.setText("正在尝试常见入口：\n" + cs.get(0) + "\n" + cs.get(1) + " …");
+        final String first = cs.get(0);
+        new Thread(new Runnable() {
+            @Override public void run() {
+                String hit = first;
+                for (String u : cs) {
+                    if (reachable(u)) { hit = u; break; }
+                }
+                final String h = hit;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        load(h);
+                        if (!h.equals(first)) {
+                            status.setText("已匹配到入口：" + h + "\n① 登录 ② 打开课表页 ③ 导入本页课表");
+                        }
+                    }
+                });
+            }
+        }).start();
+    }
+
+    /** 只判断“这个地址能不能打开”，不做任何登录，失败也不报错 */
+    private static boolean reachable(String u) {
+        java.net.HttpURLConnection c = null;
+        try {
+            c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+            c.setRequestMethod("GET");
+            c.setConnectTimeout(3000);
+            c.setReadTimeout(4000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36");
+            int code = c.getResponseCode();
+            return code > 0 && code < 500;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (c != null) try { c.disconnect(); } catch (Exception ignored) {}
+        }
+    }
+
     /* ---------------- 抓取 ---------------- */
 
     private void autoOpenTimetable() {
@@ -413,6 +538,8 @@ public class JwActivity extends Activity {
     }
 
     private String lastHtml = "", lastText = "", lastKb = "", lastKb2 = "";
+    /** 页面里 XHR/fetch 拿到的课表 JSON（第④路兜底用） */
+    private String lastJson = "";
     private boolean pdfRetried = false;
     private static final java.util.regex.Pattern PDFLINK = java.util.regex.Pattern.compile(
             "(?:href|src|url)\\s*=\\s*[\"']([^\"']+\\.pdf[^\"']*)",
@@ -424,7 +551,7 @@ public class JwActivity extends Activity {
         web.evaluateJavascript(JS_GRAB, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
                 String json = unquote(value);
-                String html = "", text = "", kb = "", k2 = "", k3 = "";
+                String html = "", text = "", kb = "", k2 = "", k3 = "", blob = "";
                 int frames = 0;
                 if (json != null && json.length() > 0) {
                     try {
@@ -435,9 +562,11 @@ public class JwActivity extends Activity {
                         k2 = o.optString("kb2", "");
                         k3 = o.optString("kb3", "");
                         frames = o.optInt("fr", 0);
+                        blob = o.optString("j", "");
                     } catch (Exception ignored) {}
                 }
                 lastHtml = html; lastText = text; lastKb = kb; lastKb2 = k2; lastFrames = frames;
+                lastJson = blob;
                 saveDebug(html, text);
 
                 // 第①路（优先）：每格压成单行的“干净表格”，按“文字顺序”硬拆字段
@@ -474,6 +603,15 @@ public class JwActivity extends Activity {
                         if (items.isEmpty()) { deliverCourses(pc); return; }
                         items = HtmlImporter.union(items, toItems(pc));
                     }
+                }
+                // 第④路：页面偷偷拿到的课表 JSON（正方/强智最常见），DOM 读不全时补上
+                if (blob.length() > 20) {
+                    ArrayList<HtmlImporter.Item> js = JsonImporter.parseAny(blob, ppd);
+                    if (!js.isEmpty()) items = HtmlImporter.union(items, js);
+                }
+                if (items.isEmpty()) {
+                    ArrayList<HtmlImporter.Item> js = JsonImporter.parseAny(text, ppd);
+                    if (!js.isEmpty()) items = js;
                 }
                 if (!items.isEmpty()) {
                     // 复核：同一节的课如果读出了两个地点/两个老师，回到页面原文修正
@@ -706,6 +844,8 @@ public class JwActivity extends Activity {
                 + "· 页面文字：" + lastText.length() + " 字\n"
                 + "· 整页 HTML：" + lastHtml.length() + " 字\n"
                 + "· 内嵌框架：" + lastFrames + " 个\n"
+                + "· 课表 JSON：" + (lastJson.length() > 20
+                        ? "已抓到（" + lastJson.length() + " 字）" : "没抓到") + "\n"
                 + "· 课表表格：" + (lastKb.length() > 0
                         ? "已找到（" + lastKb.length() + " 字）" : "未找到") + "\n"
                 + "· 压缩成单行的表格：" + (lastKb2.length() > 0

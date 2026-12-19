@@ -1,6 +1,6 @@
 # 小课表 · Xiao Ke Biao
 
-一个原生 Android 课表 App：从学校教务系统一键导入课表，自动识别单双周，桌面小组件看课，上课前提醒。
+一个原生 Android 课表 App：从学校教务系统一键导入课表（适配河北多所院校与主流教务系统），自动识别单双周，桌面小组件看课，上课前提醒。
 
 > 作者：**天窗tianchuang**
 > 版权：© 2026 天窗tianchuang，保留所有权利
@@ -36,7 +36,11 @@
 ## 功能
 
 **导入**
-- 内置浏览器打开学校教务系统（正方 jwglxt），登录后一键抓取本页课表
+- 内置浏览器打开学校教务系统，登录后一键抓取本页课表
+- **多院校适配（v1.1）**：内置河北 9 所院校入口（河北北方学院、河北工业大学、石家庄铁道大学、燕山大学、河北大学、河北农业大学、河北科技大学、河北经贸大学、河北医科大学），点「学校」直接进
+- 清单里没有的学校：填学校域名（如 `xxx.edu.cn`），自动尝试 `原地址 / jw.子域 / /jwglxt / /jsxsd`，能打开哪个进哪个
+- 解析按页面结构适配，覆盖正方、强智、金智 URP、青果、汇文、新开普等主流教务系统；竖表（一行一门课）、一格两门课、纯文字课表都能认
+- 页面偷偷用 XHR 拉的课表 JSON 也会被接住，表格读不全时用 JSON 兜底
 - 支持教务导出的 **PDF**、网页源码 **HTML**、**ICS** 日历文件、文本粘贴
 - 支持 **分享码**（`KB1:` 开头）与 JSON 备份，同学之间可直接互传整张课表
 - 导入前自动快照，可撤销
@@ -89,10 +93,29 @@ android/
   setup_sdk.sh          # 环境准备
   src/com/kebiao/app/   # 全部 Java 源码
   res/                  # 布局、图标、小组件配置
+tests/                  # 解析器回归测试（fixtures + TestRunner）
+docs/                   # 适配说明
 LICENSE                 # PolyForm Noncommercial 1.0.0
 ```
 
-主要类：`Store`（数据与周次）、`TimetableView`（周视图绘制）、`GluedImporter` / `ListImporter` / `HtmlImporter` / `PdfImporter`（导入）、`Consistency` / `ImportQA`（清洗与去重）、`WidgetProvider` / `WidgetDraw`（桌面组件）、`Remind`（提醒）。
+主要类：`Store`（数据与周次）、`TimetableView`（周视图绘制）、`GluedImporter` / `ListImporter` / `HtmlImporter` / `JsonImporter` / `PdfImporter`（导入）、`SchoolPresets`（多院校入口库）、`Consistency` / `ImportQA`（清洗与去重）、`WidgetProvider` / `WidgetDraw`（桌面组件）、`Remind`（提醒）。
+
+---
+
+## 多院校适配与测试
+
+适配思路、覆盖的教务系统、以及可复现的解析测试：
+
+- 说明文档：[docs/多院校适配.md](docs/多院校适配.md)
+- 跑测试（电脑上直接跑，不需要手机）：
+
+```bash
+bash tests/run.sh
+```
+
+测试样本在 `tests/fixtures/`（按各家教务页面结构写的合成样本），断言课名、星期、节次、教师、教室是否都对。
+当前 12 项全部通过。**注意**：真实学校的登录与抓取需要各校账号，自动化测试替代不了逐校实测；
+导入页的「诊断」可以一键复制网页源码，方便按具体学校补规则。
 
 ---
 

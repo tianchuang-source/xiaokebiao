@@ -1,0 +1,141 @@
+/*
+ * 小课表 (Xiao Ke Biao)
+ * Copyright (c) 2026 天窗tianchuang. All rights reserved.
+ * Licensed under the PolyForm Noncommercial License 1.0.0.
+ * 仅允许个人学习、研究等非商业用途，禁止任何商业使用。
+ * https://polyformproject.org/licenses/noncommercial/1.0.0
+ */
+package com.kebiao.app;
+
+import java.util.ArrayList;
+
+/**
+ * 多院校教务入口库。
+ *
+ * 设计原则（很重要）：
+ * 1. 只内置“已核实”的入口；没核实的学校不猜网址，改为让用户输入学校域名后自动尝试常见入口。
+ * 2. 教务系统厂商其实只有几家（正方、强智、金智URP、青果、汇文、新开普…），
+ *    所以解析层按“页面结构”适配，而不是按学校硬编码 —— 这样清单外的学校也能用。
+ * 3. 学校清单可以持续补充，不需要改解析代码。
+ */
+public class SchoolPresets {
+
+    public static class S {
+        public final String name;    // 学校名
+        public final String url;     // 教务系统 / 教务处入口
+        public final String vendor;  // 教务系统厂商（用于提示）
+        public final String note;    // 使用提示
+
+        public S(String name, String url, String vendor, String note) {
+            this.name = name;
+            this.url = url;
+            this.vendor = vendor;
+            this.note = note;
+        }
+    }
+
+    /** 内置院校（网址均来自各校教务处公开通知，逐一核对过） */
+    private static final S[] BUILT_IN = {
+            new S("河北北方学院", "https://jw.hebeinu.edu.cn/", "正方教务（jwglxt）",
+                    "校内网直连；校外先连学校 VPN 再打开"),
+            new S("河北工业大学", "http://jwxs.hebut.edu.cn", "正方教务",
+                    "学校公布的学生端唯一入口；校外需先连 VPN"),
+            new S("石家庄铁道大学", "http://jw.stdu.edu.cn", "正方教务",
+                    "校园网/宿舍网直连；用流量需先连 webVPN"),
+            new S("燕山大学", "https://xsxk.ysu.edu.cn/", "正方教务（选课/课表）",
+                    "账号为学号，密码同“今日校园”"),
+            new S("河北大学", "https://jwc.hbu.cn/", "智慧教务（统一认证）",
+                    "从教务处进“本科教务系统（学生端）”；校外用 WEBVPN"),
+            new S("河北农业大学", "https://cas.hebau.edu.cn/authserver/login", "统一认证 + 教务系统",
+                    "先统一认证登录，再从门户进教务系统"),
+            new S("河北科技大学", "https://jiaowu.web.hebust.edu.cn/jwxtanz/index.htm", "教务系统入口页",
+                    "入口页里点“教务系统”；校本部与理工校区系统不同"),
+            new S("河北经贸大学", "https://jwc.hueb.edu.cn/info/1053/2065.htm", "本科教务新系统",
+                    "校内外入口不同，校外走 WEBVPN"),
+            new S("河北医科大学", "https://www.hebmu.edu.cn/", "教务系统（校内入口）",
+                    "学校主页“校内资源 → 教务系统”"),
+    };
+
+    public static ArrayList<S> all() {
+        ArrayList<S> out = new ArrayList<S>();
+        for (S s : BUILT_IN) out.add(s);
+        return out;
+    }
+
+    /** 关键词搜学校：校名、城市、域名都能命中 */
+    public static ArrayList<S> search(String q) {
+        ArrayList<S> out = new ArrayList<S>();
+        if (q == null) return out;
+        String k = q.trim().toLowerCase();
+        if (k.length() == 0) return all();
+        for (S s : BUILT_IN) {
+            if (s.name.toLowerCase().contains(k) || s.url.toLowerCase().contains(k)) out.add(s);
+        }
+        return out;
+    }
+
+    public static S byName(String name) {
+        if (name == null) return null;
+        for (S s : BUILT_IN) if (s.name.equals(name.trim())) return s;
+        return null;
+    }
+
+    /**
+     * 由页面地址/源码猜教务厂商，用于在界面上告诉用户“你现在用的是哪家的系统”，
+     * 出问题时也方便反馈。
+     */
+    public static String guessVendor(String url, String html) {
+        String u = url == null ? "" : url.toLowerCase();
+        String h = html == null ? "" : html.toLowerCase();
+        if (u.contains("jwglxt") || h.contains("jwglxt") || h.contains("xsxxxggl")) return "正方教务（jwglxt）";
+        if (u.contains("qzdataservice") || h.contains("qzdataservice") || h.contains("强智")) return "强智教务";
+        if (u.contains("urp") || h.contains("urp") || h.contains("金智")) return "金智 URP";
+        if (u.contains("swweb") || h.contains("swweb") || h.contains("新开普")) return "新开普教务";
+        if (h.contains("青果") || u.contains("qingguo")) return "青果教务";
+        if (h.contains("汇文") || u.contains("hw") && h.contains("kbcx")) return "汇文教务";
+        if (u.contains("jsxsd")) return "正方教务（老版 jsxsd）";
+        if (u.contains("eams") || h.contains("eams")) return "EAMS 教务";
+        return "";
+    }
+
+    /**
+     * 用户输入“学校域名/网址”时，给出要依次尝试的入口。
+     * 只做很保守的猜测（同域名的 jw. 前缀 + 正方/老正方两个最常见路径），
+     * 猜不到就让用户在页面里自己点，绝不硬跳第三方网址。
+     */
+    public static ArrayList<String> entryCandidates(String input) {
+        ArrayList<String> out = new ArrayList<String>();
+        if (input == null) return out;
+        String u = input.trim();
+        if (u.length() == 0) return out;
+        if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
+        out.add(u);
+
+        String scheme = u.startsWith("https://") ? "https://" : "http://";
+        String rest = u.substring(scheme.length());
+        int slash = rest.indexOf('/');
+        String host = slash < 0 ? rest : rest.substring(0, slash);
+        String path = slash < 0 ? "/" : rest.substring(slash);
+        if (host.length() == 0) return out;
+
+        // 已经指向具体页面（不是首页）就不再猜，避免把用户带到不存在的地方
+        if (!"/".equals(path)) return out;
+
+        String base = scheme + host;
+        // ① 同域名 jw. 前缀（很多学校教务就是这个子域）
+        String bare = host.startsWith("www.") ? host.substring(4) : host;
+        if (!host.startsWith("jw.")) out.add(scheme + "jw." + bare + "/");
+        // ② 两个最常见的教务根路径
+        out.add(base + "/jwglxt");
+        out.add(base + "/jsxsd");
+        return out;
+    }
+
+    /** 内置清单 + 使用说明，用于“选择学校”弹窗的底部提示 */
+    public static String tip() {
+        return "清单里没有你的学校？直接把学校域名填进去（例如 xxx.edu.cn），"
+                + "App 会尝试常见入口；打开登录页后照常登录即可。\n\n"
+                + "教务系统厂商就那么几家（正方、强智、金智URP、青果、汇文、新开普等），"
+                + "解析是按页面结构做的，所以清单外的学校同样能用。";
+    }
+}

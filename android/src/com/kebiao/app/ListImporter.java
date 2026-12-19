@@ -182,13 +182,15 @@ public class ListImporter {
             String t = lines[i].trim().replace(" ", "");
             if (t.length() == 0 || t.length() > 9) continue;
             if (t.indexOf("周") >= 0 || t.indexOf("星") >= 0) continue;
-            Matcher m = Pattern.compile("^(\\d{1,2})[-~—至](\\d{1,2})$").matcher(t);
+            // “1-2节”“第1-2节”都要认（各校写法不同）
+            String tt = t.replace("节", "").replace("第", "");
+            Matcher m = Pattern.compile("^(\\d{1,2})[-~—至](\\d{1,2})$").matcher(tt);
             if (m.matches()) {
                 int a = Integer.parseInt(m.group(1)), b = Integer.parseInt(m.group(2));
                 if (a >= 1 && b >= a && b <= maxPeriod) return new int[]{a, b};
             }
-            if (t.matches("^\\d{1,2}$")) {
-                int a = Integer.parseInt(t);
+            if (tt.matches("^\\d{1,2}$")) {
+                int a = Integer.parseInt(tt);
                 if (a >= 1 && a <= maxPeriod) return new int[]{a, a};
             }
         }
