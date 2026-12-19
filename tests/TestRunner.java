@@ -75,6 +75,9 @@ public class TestRunner {
         // ④ 选学校 / 入口猜测
         checkSchool();
 
+        // ⑤ 全国院校名单数据完整性
+        checkData();
+
         System.out.println();
         System.out.println("== 结果：通过 " + pass + " 项，失败 " + fail + " 项");
         for (String s : log) System.out.println(s);
@@ -163,6 +166,31 @@ public class TestRunner {
             fail++;
             log.add("FAIL  " + name + "：对 " + ok + "，错/缺 " + bad + "，多读 " + extra + " —— " + detail);
         }
+    }
+
+    private static void checkData() {
+        boolean ok = true;
+        StringBuilder d = new StringBuilder();
+        int n = SchoolData.count();
+        int real = SchoolData.all().size();
+        if (n < 2500 || n > 3000) { ok = false; d.append("院校总数异常(").append(n).append("); "); }
+        if (real != n) { ok = false; d.append("去重后与计数不一致: ").append(real).append("); "); }
+        java.util.HashSet<String> set = new java.util.HashSet<String>(SchoolData.all());
+        if (set.size() != real) { ok = false; d.append("存在重名; "); }
+        String[] must = {"河北北方学院", "河北工业大学", "清华大学", "拉萨师范高等专科学校"};
+        for (String m : must) {
+            if (!SchoolData.all().contains(m)) { ok = false; d.append("缺「").append(m).append("」; "); }
+        }
+        if (SchoolData.search("河北北方", 5).indexOf("河北北方学院") != 0) {
+            ok = false; d.append("搜索「河北北方」没把本校排第一; ");
+        }
+        if (SchoolData.hebeiBenke().size() < 55) { ok = false; d.append("河北本科院校数量偏少; "); }
+        // 已核实入口的 9 所必须在名单内，否则「直达」点不到
+        for (SchoolPresets.S s2 : SchoolPresets.all()) {
+            if (!SchoolData.all().contains(s2.name)) { ok = false; d.append("内置校名不在名单：").append(s2.name).append("; "); }
+        }
+        if (ok) { pass++; log.add("PASS  全国院校名单：" + n + " 所，搜索与河北分组正常"); }
+        else { fail++; log.add("FAIL  全国院校名单：" + d); }
     }
 
     private static void checkSchool() {

@@ -62,7 +62,7 @@ public class SchoolPresets {
         return out;
     }
 
-    /** 关键词搜学校：校名、城市、域名都能命中 */
+    /** 关键词搜“已核实入口”的学校：校名、域名都能命中 */
     public static ArrayList<S> search(String q) {
         ArrayList<S> out = new ArrayList<S>();
         if (q == null) return out;
@@ -72,6 +72,17 @@ public class SchoolPresets {
             if (s.name.toLowerCase().contains(k) || s.url.toLowerCase().contains(k)) out.add(s);
         }
         return out;
+    }
+
+    /** 这所学校有没有已核实的直达入口；没有返回 null（改走搜索/手填） */
+    public static String urlOf(String name) {
+        S s = byName(name);
+        return s == null ? null : s.url;
+    }
+
+    /** 全国院校总数（教育部名单） */
+    public static int totalSchools() {
+        return SchoolData.count();
     }
 
     public static S byName(String name) {
@@ -133,9 +144,12 @@ public class SchoolPresets {
 
     /** 内置清单 + 使用说明，用于“选择学校”弹窗的底部提示 */
     public static String tip() {
-        return "清单里没有你的学校？直接把学校域名填进去（例如 xxx.edu.cn），"
-                + "App 会尝试常见入口；打开登录页后照常登录即可。\n\n"
+        return "全国 " + SchoolData.count() + " 所高校都在名单里（数据来自教育部全国高等学校名单），"
+                + "搜校名即可。\n\n"
+                + "· 有内置入口的学校（目前 " + BUILT_IN.length + " 所）标「直达」，点一下直接进教务系统；\n"
+                + "· 其余学校点「搜索」，在应用内搜索「校名 + 教务系统」，点开学校教务系统登录后，再点 ② 导入本页课表；\n"
+                + "· 也可以直接填学校域名（如 xxx.edu.cn），App 会尝试常见入口。\n\n"
                 + "教务系统厂商就那么几家（正方、强智、金智URP、青果、汇文、新开普等），"
-                + "解析是按页面结构做的，所以清单外的学校同样能用。";
+                + "解析按页面结构做，所以任何学校的课表页都能认。";
     }
 }

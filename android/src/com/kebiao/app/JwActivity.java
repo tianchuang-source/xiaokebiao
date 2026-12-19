@@ -176,6 +176,8 @@ public class JwActivity extends Activity {
     private TextView status;
     private ProgressBar bar;
     private SharedPreferences sp;
+    /** 当前选中的学校名（选过一次后记住） */
+    private String mSchool = "";
 
     private int dp(float v) { return Ui.dp(this, v); }
 
@@ -187,8 +189,8 @@ public class JwActivity extends Activity {
 
         String last = sp.getString("url", "");
         if (last.length() == 0) last = PRESET;
-        String school = sp.getString("school", "");
-        if (school.length() > 0) setTitle("教务系统导入 · " + school);
+        mSchool = sp.getString("school", "");
+        if (mSchool.length() > 0) setTitle("教务系统导入 · " + mSchool);
         urlEt.setText(last);
         load(last);
     }
@@ -401,30 +403,39 @@ public class JwActivity extends Activity {
 
     /* ---------------- 多院校：选学校 / 自动找入口 ---------------- */
 
-    /** 内置院校清单 + 手动输入；清单外的学校靠“输入域名自动找入口” */
+    /**
+     * 选学校：全国 2749 所（教育部名单）都能搜到。
+     * 有内置入口的标「直达」，其余点「搜索」在应用内搜「校名 + 教务系统」，
+     * 点进学校教务系统登录后回来点 ② 即可 —— 这样任何学校都有入口。
+     */
     private void pickSchool() {
-        final ArrayList<SchoolPresets.S> list = SchoolPresets.all();
-        final String[] names = new String[list.size() + 1];
-        names[0] = "清单里没有？手动输入学校网址";
-        for (int i = 0; i < list.size(); i++) {
-            SchoolPresets.S s = list.get(i);
-            names[i + 1] = s.name + "（" + s.vendor + "）";
-        }
-        new AlertDialog.Builder(this)
-                .setTitle("选择学校")
-                .setItems(names, new DialogInterface.OnClickListener() {
-                    @Override public void onClick(DialogInterface d, int i) {
-                        if (i == 0) {
-                            urlEt.requestFocus();
-                            toast("填学校域名即可，例如 xxx.edu.cn，点「打开」会自动找入口");
-                            return;
-                        }
-                        SchoolPresets.S s = list.get(i - 1);
-                        sp.edit().putString("school", s.name).apply();
-                        load(s.url);
-                        status.setText(s.name + " · " + s.vendor + "\n" + s.note);
-                    }
-                })
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(16), dp(10), dp(16), 0);
+
+        final EditText q = new EditText(this);
+        q.setHint("输入学校名，如：河北北方学院");
+        q.setTextSize(14);
+        q.setSingleLine(true);
+        q.setTextColor(INK);
+        q.setHintTextColor(0xFFB6BECB);
+        q.setBackground(Ui.roundStroke(0xFFF5F8FC, dp(9), Math.max(1, dp(1)), 0xFFE7ECF3));
+        q.setPadding(dp(10), dp(8), dp(10), dp(8));
+        box.addView(q, new LinearLayout.LayoutParams(MATCH, dp(42)));
+
+        final android.widget.ListView lv = new android.widget.ListView(this);
+        lv.setDividerHeight(0);
+        box.addView(lv, new LinearLayout.LayoutParams(MATCH, dp(360)));
+
+        final ArrayList<String> show = new ArrayList<String>();
+        final ArrayList<String> action = new ArrayList<String>();   // "search:校名" / "open:网址" / "manual"
+        final android.widget.ArrayAdapter<String> ad = new android.widget.ArrayAdapter<String>(
+                this, android.R.layout.simple_list_item_1, show);
+        lv.setAdapter(ad);
+
+        final AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("选择学校（共 " + SchoolPresets.totalSchools() + " 所）")
+                .setView(box)
                 .setNeutralButton("说明", new DialogInterface.OnClickListener() {
                     @Override public void onClick(DialogInterface d, int i) {
                         new AlertDialog.Builder(JwActivity.this)
@@ -435,7 +446,117 @@ public class JwActivity extends Activity {
                     }
                 })
                 .setNegativeButton("取消", null)
-                .show();
+                .create();
+
+        final Runnable refresh = new Runnable() {
+            @Override public void run() {
+                String k = q.getText().toString().trim();
+                show.clear();
+                action.clear();
+
+                // ① 搜索入口：百度 / 必应 两条都摆出来，哪个能开用哪个
+                String kw = k.length() == 0 ? "（先输入校名）" : k;
+                show.add("🔍 百度搜索「" + kw + " 教务系统」");
+                action.add(k.length() == 0 ? "manual" : "search_bd:" + k);
+                show.add("🔍 必应搜索「" + kw + " 教务系统」");
+                action.add(k.length() == 0 ? "manual" : "search_bing:" + k);
+
+                // ② 有直达入口的学校
+                for (SchoolPresets.S sc : SchoolPresets.search(k)) {
+                    if (k.length() == 0 || show.size() <= 6) {
+                        show.add("直达  " + sc.name + "  · " + sc.vendor);
+                        action.add("open:" + sc.url);
+                    }
+                }
+
+                // ③ 全国名单里的匹配项
+                ArrayList<String> hits = k.length() == 0
+                        ? SchoolData.hebeiBenke() : SchoolData.search(k, 60);
+                String head = k.length() == 0 ? "河北本科院校" : "搜索结果";
+                if (!hits.isEmpty()) {
+                    show.add("—— " + head + "（" + hits.size() + "）——");
+                    action.add("");
+                }
+                for (String nm : hits) {
+                    if (action.contains("open:" + nm)) continue;
+                    String direct = SchoolPresets.urlOf(nm);
+                    show.add((direct != null ? "直达  " : "") + nm);
+                    action.add(direct != null ? "open:" + direct : "search:" + nm);
+                }
+
+                show.add("—— 手动 ——");
+                action.add("");
+                show.add("手动输入学校网址");
+                action.add("manual");
+                ad.notifyDataSetChanged();
+            }
+        };
+
+        q.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { refresh.run(); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+
+        lv.setOnItemClickListener(new android.widget.AdapterView.OnItemClickListener() {
+            @Override public void onItemClick(android.widget.AdapterView<?> p, View v, int pos, long id) {
+                if (pos < 0 || pos >= action.size()) return;
+                String a = action.get(pos);
+                if (a.length() == 0) return;
+                dlg.dismiss();
+                if (a.equals("manual")) {
+                    urlEt.requestFocus();
+                    toast("填学校域名即可，例如 xxx.edu.cn，点「打开」会自动找入口");
+                } else if (a.startsWith("open:")) {
+                    String u = a.substring(5);
+                    String nm = show.get(pos).replace("直达  ", "").split("  · ")[0];
+                    sp.edit().putString("school", nm).apply();
+                    load(u);
+                    SchoolPresets.S sc = SchoolPresets.byName(nm);
+                    status.setText(nm + (sc == null ? "" : " · " + sc.vendor)
+                            + "\n① 登录 ② 打开课表页 ③ 导入本页课表");
+                } else if (a.startsWith("search:")) {
+                    searchEntry(a.substring(7), 0);
+                } else if (a.startsWith("search_bd:")) {
+                    searchEntry(a.substring(10), 0);
+                } else if (a.startsWith("search_bing:")) {
+                    searchEntry(a.substring(12), 1);
+                }
+            }
+        });
+
+        refresh.run();
+        dlg.show();
+        q.requestFocus();
+    }
+
+    /**
+     * 在应用内搜索「校名 + 教务系统」。没有预置网址的学校都走这条：
+     * 搜索结果里点开学校的教务系统 → 登录 → 回来点 ② 导入。
+     */
+    private void searchEntry(String school, int engine) {
+        // 上次导入成功时记过这所学校的入口，就直接进，省得再搜一次
+        String cached = sp.getString("site_" + school, "");
+        if (cached.length() > 8 && engine == 0) {
+            mSchool = school;
+            load(cached);
+            status.setText(school + "\n① 登录 ② 打开课表页 ③ 导入本页课表");
+            return;
+        }
+        String kw;
+        try {
+            kw = java.net.URLEncoder.encode(school + " 教务系统 学生登录", "UTF-8");
+        } catch (Exception e) {
+            kw = school;
+        }
+        String u = engine == 1
+                ? "https://cn.bing.com/search?q=" + kw
+                : "https://m.baidu.com/s?word=" + kw;
+        mSchool = school;
+        sp.edit().putString("school", school).apply();
+        load(u);
+        status.setText("正在用" + (engine == 1 ? "必应" : "百度") + "搜索「" + school + " 教务系统」\n"
+                + "点开学校教务系统 → 登录 → 回来点 ② 导入本页课表");
     }
 
     /**
@@ -614,6 +735,7 @@ public class JwActivity extends Activity {
                     if (!js.isEmpty()) items = js;
                 }
                 if (!items.isEmpty()) {
+                    rememberSite();
                     // 复核：同一节的课如果读出了两个地点/两个老师，回到页面原文修正
                     ArrayList<String> cw = Consistency.fix(items, text);
                     if (!cw.isEmpty()) {
@@ -637,6 +759,15 @@ public class JwActivity extends Activity {
                 showDiag(true);
             }
         });
+    }
+
+    /** 导入成功后记住“这所学校用的是哪个域名”，下次直接进，不用再搜 */
+    private void rememberSite() {
+        if (mSchool == null || mSchool.length() == 0) return;
+        String u = web == null ? "" : web.getUrl();
+        if (u == null || u.length() < 8) return;
+        if (u.contains("bing.com") || u.contains("baidu.com") || u.contains("so.com")) return;
+        sp.edit().putString("site_" + mSchool, origin(u)).apply();
     }
 
     /** Course → Item，便于和表格识别结果取并集 */
