@@ -9,3 +9,8 @@ android/keystore.jks
 .DS_Store
 .idea/
 *.iml
+
+# 工具临时文件/打包产物
+.tmp-tool-results/
+*.idsig
+*.zip
