@@ -609,7 +609,7 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
         col.addView(c3);
 
         LinearLayout c4 = card("关于");
-        TextView about = tv("小课表 v1.1\n\n"
+        TextView about = tv("小课表 v1.0\n\n"
                 + "· 登录学校教务系统后自动抓取课表（内置浏览器，验证码可正常输入）\n"
                 + "· 内置全国 2749 所高校名单，按校名搜索即可找到入口（教育部名单）\n"
                 + "· 适配正方/强智/金智URP/青果/汇文/新开普等主流教务系统\n"

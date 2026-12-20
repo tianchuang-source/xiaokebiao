@@ -60,6 +60,9 @@ public class HtmlImporter {
     private static final Pattern IN_CELL_ONE = Pattern.compile(
             "第\\s*(\\d{1,2})\\s*节");
     private static final String SEP = "---SEP---";
+    /** 一天最多 12 节（App 的节次上限）。解析结果一律收敛到这个范围，
+     *  否则“13-14 节”这种脏数据会画到表格外面、甚至下标越界。 */
+    static final int MAX_PERIOD = 12;
 
     private static class Cell {
         String text = "";
@@ -612,6 +615,12 @@ public class HtmlImporter {
         }
         it.weekSpec = weeks;
 
+        // 节次收敛到 1–12，越界的脏数据直接丢掉
+        if (it.start < 1) it.start = 1;
+        if (it.end > MAX_PERIOD) it.end = MAX_PERIOD;
+        if (it.end < it.start) it.end = it.start;
+        if (it.start > MAX_PERIOD) return null;
+
         // “西校区”这类被误判成教师的，挪回地点
         if (it.room.isEmpty() && (it.teacher.contains("校区") || it.teacher.contains("楼")
                 || it.teacher.contains("室") || it.teacher.contains("区"))) {
@@ -751,8 +760,8 @@ public class HtmlImporter {
                 Item it = new Item();
                 it.name = nm;
                 it.day = day;
-                it.start = Math.max(1, pr[0]);
-                it.end = Math.max(it.start, pr[1]);
+                it.start = Math.max(1, Math.min(MAX_PERIOD, pr[0]));
+                it.end = Math.min(MAX_PERIOD, Math.max(it.start, pr[1]));
                 it.weekSpec = col[3] >= 0 ? weekSpec(at(cs, col[3])) : "1-30";
                 it.teacher = col[4] >= 0 ? at(cs, col[4]) : "";
                 it.room = col[5] >= 0 ? at(cs, col[5]) : "";
