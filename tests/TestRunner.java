@@ -79,6 +79,9 @@ public class TestRunner {
         checkData();
 
         System.out.println();
+        // ⑨ 作息时间自动顺延（45 分钟一节课 + 10 分钟课间）
+        checkCascade();
+
         System.out.println("== 结果：通过 " + pass + " 项，失败 " + fail + " 项");
         for (String s : log) System.out.println(s);
         if (fail > 0) System.exit(1);
@@ -220,6 +223,83 @@ public class TestRunner {
         if (ok) { pass++; log.add("PASS  选学校/入口猜测：清单 " + SchoolPresets.all().size() + " 所，候选入口 "
                 + cs.size() + " 个"); }
         else { fail++; log.add("FAIL  选学校/入口猜测：" + d); }
+    }
+
+
+    /** 作息时间：改一节，后面各节按 45+10 顺延；午休这类大间隔保持原样 */
+    private static void checkCascade() {
+        String[] def = {"08:00", "08:55", "10:00", "10:55", "14:00", "14:55"};
+        String[] defE = {"08:45", "09:40", "10:45", "11:40", "14:45", "15:40"};
+        StringBuilder d = new StringBuilder();
+        boolean ok = true;
+
+        // 默认作息本身就该是 45 分钟一节
+        for (int i = 0; i < def.length; i++) {
+            if (Store.hmToMin(defE[i]) - Store.hmToMin(def[i]) != Store.CLASS_MIN) {
+                ok = false; d.append("默认第 ").append(i + 1).append(" 节不是 45 分钟; ");
+            }
+        }
+        // 时间解析容错
+        if (Store.hmToMin("8:05") != 485 || Store.hmToMin("08：05") != 485
+                || Store.hmToMin("08:05 ") != 485 || Store.hmToMin("abc") != -1
+                || Store.hmToMin("") != -1 || Store.hmToMin(null) != -1) {
+            ok = false; d.append("时间解析容错不对; ");
+        }
+        if (!"08:05".equals(Store.minToHm(485)) || !"00:00".equals(Store.minToHm(0))) {
+            ok = false; d.append("时间格式化不对; ");
+        }
+
+        // 改第 1 节开始时间 → 后面全部顺延：08:10 / 08:55 之后 10 分钟开始，20 分钟大课间保留
+        String[] cs = def.clone();
+        String[] ce = defE.clone();
+        cs[0] = "08:10";
+        ce[0] = Store.minToHm(Store.hmToMin(cs[0]) + Store.CLASS_MIN);
+        Store.cascadeAfter(cs, ce, cs.length, 0, def, defE);
+        String[][] want = {{"08:10", "08:55"}, {"09:05", "09:50"}, {"10:10", "10:55"},
+                {"11:05", "11:50"}, {"14:10", "14:55"}, {"15:05", "15:50"}};
+        for (int i = 0; i < want.length; i++) {
+            if (!want[i][0].equals(cs[i]) || !want[i][1].equals(ce[i])) {
+                ok = false; d.append("顺延第 ").append(i + 1).append(" 节得到 ")
+                        .append(cs[i]).append("-").append(ce[i])
+                        .append("，应为 ").append(want[i][0]).append("-").append(want[i][1]).append("; ");
+            }
+        }
+        for (int i = 1; i < cs.length; i++) {
+            if (Store.hmToMin(ce[i]) - Store.hmToMin(cs[i]) != Store.CLASS_MIN) {
+                ok = false; d.append("第 ").append(i + 1).append(" 节时长不是 45 分钟; ");
+            }
+            if (Store.hmToMin(cs[i]) < Store.hmToMin(ce[i - 1])) {
+                ok = false; d.append("第 ").append(i + 1).append(" 节早于上一节下课; ");
+            }
+        }
+
+        // 只改中间一节：前面的不动，后面的跟着走
+        String[] cs2 = def.clone();
+        String[] ce2 = defE.clone();
+        cs2[2] = "10:20";
+        ce2[2] = Store.minToHm(Store.hmToMin(cs2[2]) + Store.CLASS_MIN);
+        Store.cascadeAfter(cs2, ce2, cs2.length, 2, def, defE);
+        if (!"08:00".equals(cs2[0]) || !"08:45".equals(ce2[0]) || !"08:55".equals(cs2[1])) {
+            ok = false; d.append("改中间一节时前面被误改; ");
+        }
+        if (!"11:15".equals(cs2[3]) || !"12:00".equals(ce2[3])) {
+            ok = false; d.append("改中间一节后第 4 节没跟上：" + cs2[3] + "-" + ce2[3] + "; ");
+        }
+
+        // 输入没填完 / 乱填时不能崩，也不改后面的
+        String[] cs3 = def.clone();
+        String[] ce3 = defE.clone();
+        Store.cascadeAfter(cs3, ce3, cs3.length, 0, def, defE);
+        String[] cs4 = def.clone();
+        String[] ce4 = defE.clone();
+        ce4[1] = "乱写";
+        Store.cascadeAfter(cs4, ce4, cs4.length, 1, def, defE);
+        if (!cs4[2].equals(def[2])) { ok = false; d.append("脏数据时仍然动了后面的时间; "); }
+        Store.cascadeAfter(null, null, 8, 0, null, null);
+        Store.cascadeAfter(cs4, ce4, 200, 99, def, defE);
+
+        if (ok) { pass++; log.add("PASS  作息时间顺延：45 分钟一节、课间 10 分钟、午休保留，脏输入不炸"); }
+        else { fail++; log.add("FAIL  作息时间顺延：" + d); }
     }
 
     private static String read(File f) throws Exception {

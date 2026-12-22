@@ -157,6 +157,66 @@ public class Store {
             {"14:00", "14:45"}, {"14:55", "15:40"}, {"16:00", "16:45"}, {"16:55", "17:40"},
             {"19:00", "19:45"}, {"19:55", "20:40"}, {"20:50", "21:35"}, {"21:45", "22:30"}};
 
+    /* ---------------- 作息时间：45 分钟一节课 + 10 分钟课间 ---------------- */
+
+    /** 一节课默认多少分钟 */
+    public static final int CLASS_MIN = 45;
+    /** 课间默认多少分钟 */
+    public static final int BREAK_MIN = 10;
+    /** 比这个大的间隔当成“午休/大课间”，自动顺延时原样保留 */
+    public static final int BIG_GAP_MIN = 15;
+
+    /** "08:00" -> 480；认不出返回 -1 */
+    public static int hmToMin(String s) {
+        if (s == null) return -1;
+        String t = s.trim().replace('：', ':').replace('.', ':');
+        int p = t.indexOf(':');
+        if (p <= 0) return -1;
+        try {
+            int h = Integer.parseInt(t.substring(0, p).trim());
+            int mi = Integer.parseInt(t.substring(p + 1).trim());
+            if (h < 0 || h > 24 || mi < 0 || mi > 59) return -1;
+            if (h == 24 && mi != 0) return -1;
+            return h * 60 + mi;
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** 480 -> "08:00" */
+    public static String minToHm(int m) {
+        if (m < 0) m = 0;
+        m = m % (24 * 60);
+        return String.format(Locale.US, "%02d:%02d", m / 60, m % 60);
+    }
+
+    /**
+     * 把第 from 节（0 基）之后的时间按「上课 45 分钟 + 课间 10 分钟」顺延。
+     * baseStart / baseEnd 是打开对话框时的原始作息，用来判断原本的间隔：
+     * 间隔大于 {@link #BIG_GAP_MIN} 分钟（午休、晚饭、大课间）原样保留，其余一律按 10 分钟。
+     * ends[from] 必须已经是合法时间，否则什么都不做。
+     */
+    public static void cascadeAfter(String[] starts, String[] ends, int n, int from,
+                                    String[] baseStart, String[] baseEnd) {
+        if (starts == null || ends == null) return;
+        if (from < 0 || from >= n || from >= ends.length) return;
+        int prevEnd = hmToMin(ends[from]);
+        if (prevEnd < 0) return;
+        for (int k = from + 1; k < n && k < starts.length && k < ends.length; k++) {
+            int gap = BREAK_MIN;
+            if (baseStart != null && baseEnd != null && k < baseStart.length && k - 1 < baseEnd.length) {
+                int bs = hmToMin(baseStart[k]), be = hmToMin(baseEnd[k - 1]);
+                if (bs >= 0 && be >= 0 && bs - be > BIG_GAP_MIN) gap = bs - be;
+            }
+            int s = (prevEnd + gap) % (24 * 60);
+            int e = s + CLASS_MIN;
+            if (e > 24 * 60 - 1) e = 24 * 60 - 1;
+            starts[k] = minToHm(s);
+            ends[k] = minToHm(e);
+            prevEnd = e;
+        }
+    }
+
     private void defaults() {
         Calendar cal = Calendar.getInstance();
         cal.set(Calendar.HOUR_OF_DAY, 0);

@@ -16,8 +16,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
@@ -521,7 +523,7 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
             @Override public void onClick(View v) { editNumber("每天节数", 4, 16, st.periodsPerDay, 1); }
         }));
         c1.addView(divider());
-        c1.addView(row("上课时间", "编辑", true, new View.OnClickListener() {
+        c1.addView(row("上课时间", "第 1 节 " + st.timeStart[0] + " 起 · 改后自动顺延", true, new View.OnClickListener() {
             @Override public void onClick(View v) { editTimes(); }
         }));
         col.addView(c1);
@@ -1684,13 +1686,29 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
     }
 
     private void editTimes() {
-        LinearLayout box = new LinearLayout(this);
+        final int N = st.periodsPerDay;
+        // 基线：打开对话框时的作息，用来判断“原本的间隔”（午休、大课间原样保留）
+        final String[] baseStart = new String[N];
+        final String[] baseEnd = new String[N];
+        for (int i = 0; i < N; i++) {
+            baseStart[i] = st.timeStart[i];
+            baseEnd[i] = st.timeEnd[i];
+        }
+
+        final LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(8), dp(16), dp(4));
 
+        TextView hint = tv("改任意一节的时间，后面的节次会自动顺延：一节课 " + Store.CLASS_MIN
+                + " 分钟、课间 " + Store.BREAK_MIN + " 分钟；午休这类大间隔保持不变。", 11.5f, SUB, false);
+        hint.setPadding(dp(16), dp(10), dp(16), dp(2));
+        box.addView(hint);
+
         final ArrayList<EditText> starts = new ArrayList<EditText>();
         final ArrayList<EditText> ends = new ArrayList<EditText>();
-        for (int i = 0; i < st.periodsPerDay; i++) {
+        final boolean[] sync = {false};
+
+        for (int i = 0; i < N; i++) {
             LinearLayout r = Ui.row(this);
             r.setPadding(0, dp(3), 0, dp(3));
             TextView lbl = tv("第 " + (i + 1) + " 节", 12.5f, 0xFF5B6676, false);
@@ -1706,6 +1724,11 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
             ends.add(b);
             box.addView(r);
         }
+        for (int i = 0; i < N; i++) {
+            watchTime(starts, ends, i, true, baseStart, baseEnd, sync);
+            watchTime(starts, ends, i, false, baseStart, baseEnd, sync);
+        }
+
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
 
@@ -1717,9 +1740,72 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
                             st.timeEnd[k] = ends.get(k).getText().toString().trim();
                         }
                         st.save();
+                        Remind.schedule(MainActivity.this);
                         showTab(2);
                     }
-                }).setNegativeButton("取消", null).show();
+                })
+                .setNeutralButton("按 45+10 重排", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int i) {
+                        // 以当前第 1 节的开始时间为准，全天按 45 分钟一节重排（大间隔照旧保留）
+                        String[] cs = new String[N];
+                        String[] ce = new String[N];
+                        for (int k = 0; k < N; k++) {
+                            cs[k] = starts.get(k).getText().toString();
+                            ce[k] = ends.get(k).getText().toString();
+                        }
+                        int first = Store.hmToMin(cs[0]);
+                        if (first < 0) {
+                            toast("第 1 节的开始时间填得不对，先填成 08:00 这样");
+                            return;
+                        }
+                        cs[0] = Store.minToHm(first);
+                        ce[0] = Store.minToHm(Math.min(first + Store.CLASS_MIN, 24 * 60 - 1));
+                        Store.cascadeAfter(cs, ce, N, 0, baseStart, baseEnd);
+                        for (int k = 0; k < N; k++) {
+                            starts.get(k).setText(cs[k]);
+                            ends.get(k).setText(ce[k]);
+                        }
+                    }
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    /** 改一节的时间，下面各节跟着顺延（上课 45 分钟 + 课间 10 分钟） */
+    private void watchTime(final ArrayList<EditText> starts, final ArrayList<EditText> ends,
+                           final int i, final boolean isStart,
+                           final String[] baseStart, final String[] baseEnd, final boolean[] sync) {
+        (isStart ? starts.get(i) : ends.get(i)).addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
+            @Override public void afterTextChanged(Editable s) {
+                if (sync[0]) return;
+                int m = Store.hmToMin(s.toString());
+                if (m < 0) return;          // 还没输完，等下一个字符
+                sync[0] = true;
+                try {
+                    if (isStart) {          // 改开始时间：本节结束 = 开始 + 45
+                        int e = Math.min(m + Store.CLASS_MIN, 24 * 60 - 1);
+                        ends.get(i).setText(Store.minToHm(e));
+                    }
+                    int n = starts.size();
+                    String[] cs = new String[n];
+                    String[] ce = new String[n];
+                    for (int k = 0; k < n; k++) {
+                        cs[k] = starts.get(k).getText().toString();
+                        ce[k] = ends.get(k).getText().toString();
+                    }
+                    Store.cascadeAfter(cs, ce, n, i, baseStart, baseEnd);
+                    for (int k = i + 1; k < n; k++) {
+                        if (!cs[k].equals(starts.get(k).getText().toString()))
+                            starts.get(k).setText(cs[k]);
+                        if (!ce[k].equals(ends.get(k).getText().toString()))
+                            ends.get(k).setText(ce[k]);
+                    }
+                } finally {
+                    sync[0] = false;
+                }
+            }
+        });
     }
 
     private EditText timeInput(String v) {
