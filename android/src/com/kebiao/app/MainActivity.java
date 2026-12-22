@@ -82,6 +82,7 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
         setContentView(buildRoot());
         showTab(1);
         handleIncoming(getIntent());
+        Updater.maybeAutoCheck(this);
     }
 
     @Override
@@ -611,7 +612,22 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
         col.addView(c3);
 
         LinearLayout c4 = card("关于");
-        TextView about = tv("小课表 v1.0\n\n"
+        final String ver = Updater.installed(this);
+        c4.addView(row("检查更新", "当前 v" + ver + " · 点一下查新版", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { Updater.check(MainActivity.this, true); }
+        }));
+        c4.addView(divider());
+        c4.addView(row("自动检查更新", st.autoUpdate ? "启动时每天查一次" : "已关闭", true,
+                new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                st.autoUpdate = !st.autoUpdate;
+                st.save();
+                toast(st.autoUpdate ? "已开启自动检查更新" : "已关闭自动检查更新");
+                showTab(2);
+            }
+        }));
+        c4.addView(divider());
+        TextView about = tv("小课表 v" + ver + "\n\n"
                 + "· 登录学校教务系统后自动抓取课表（内置浏览器，验证码可正常输入）\n"
                 + "· 内置全国 2749 所高校名单，按校名搜索即可找到入口（教育部名单）\n"
                 + "· 适配正方/强智/金智URP/青果/汇文/新开普等主流教务系统\n"

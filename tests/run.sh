@@ -9,6 +9,6 @@ OUT=/tmp/kbtest
 rm -rf $OUT && mkdir -p $OUT
 $JDK/bin/javac -nowarn -encoding UTF-8 -cp "$AJ" -d $OUT \
   $SRC/HtmlImporter.java $SRC/JsonImporter.java $SRC/ListImporter.java $SRC/SchoolPresets.java $SRC/SchoolData.java \
-  $SRC/ImportQA.java $SRC/CourseKey.java $SRC/GluedImporter.java $SRC/Dict.java $SRC/RoomRule.java $SRC/Ics.java $SRC/Consistency.java $SRC/Store.java \
+  $SRC/ImportQA.java $SRC/CourseKey.java $SRC/GluedImporter.java $SRC/Dict.java $SRC/RoomRule.java $SRC/Ics.java $SRC/Consistency.java $SRC/Store.java $SRC/Version.java \
   tests/TestRunner.java
 cd tests && $JDK/bin/java -cp "$OUT:$AJ" com.kebiao.app.TestRunner fixtures

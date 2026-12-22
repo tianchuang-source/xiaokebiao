@@ -145,6 +145,11 @@ public class Store {
     public int wBorder = 1;
     /** 背景图的淡化程度 0~90：越大越淡，字越清楚 */
     public int bgDim = 60;
+
+    /** 自动检查更新（启动时一天查一次）；lastUpdCheck 为上次检查时间；skipUpdVer 是点过「稍后」的版本 */
+    public boolean autoUpdate = true;
+    public long lastUpdCheck = 0;
+    public String skipUpdVer = "";
     public String[] timeStart = new String[16];
     public String[] timeEnd = new String[16];
 
@@ -271,6 +276,9 @@ public class Store {
             widgetMode = o.optInt("widgetMode", 0);
             wBorder = o.optInt("wBorder", 1);
             bgDim = Math.max(0, Math.min(90, o.optInt("bgDim", 60)));
+            autoUpdate = o.optBoolean("autoUpdate", true);
+            lastUpdCheck = o.optLong("lastUpdCheck", 0);
+            skipUpdVer = o.optString("skipUpdVer", "");
             JSONArray ts = o.optJSONArray("timeStart");
             JSONArray te = o.optJSONArray("timeEnd");
             if (ts != null) for (int i = 0; i < 16 && i < ts.length(); i++) timeStart[i] = ts.optString(i, "");
@@ -307,6 +315,9 @@ public class Store {
             o.put("widgetMode", widgetMode);
             o.put("wBorder", wBorder);
             o.put("bgDim", bgDim);
+            o.put("autoUpdate", autoUpdate);
+            o.put("lastUpdCheck", lastUpdCheck);
+            o.put("skipUpdVer", skipUpdVer);
             o.put("timeStart", new JSONArray(java.util.Arrays.asList(timeStart)));
             o.put("timeEnd", new JSONArray(java.util.Arrays.asList(timeEnd)));
             JSONArray cs = new JSONArray();

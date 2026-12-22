@@ -79,6 +79,9 @@ public class TestRunner {
         checkData();
 
         System.out.println();
+        // ⑩ 版本号比较（自动检查更新的判断依据）
+        checkVersion();
+
         // ⑨ 作息时间自动顺延（45 分钟一节课 + 10 分钟课间）
         checkCascade();
 
@@ -300,6 +303,35 @@ public class TestRunner {
 
         if (ok) { pass++; log.add("PASS  作息时间顺延：45 分钟一节、课间 10 分钟、午休保留，脏输入不炸"); }
         else { fail++; log.add("FAIL  作息时间顺延：" + d); }
+    }
+
+
+    /** 版本号比较：只认数字，宁可少提示也不要误报 */
+    private static void checkVersion() {
+        StringBuilder d = new StringBuilder();
+        boolean ok = true;
+        Object[][] cases = {
+                {"v1.1", "1.0", true}, {"v1.0", "1.0", false}, {"1.0", "v1.0", false},
+                {"v1.0.1", "1.0", true}, {"v1.0", "1.0.1", false}, {"v2.0", "1.9.9", true},
+                {"v1.10", "1.9", true}, {"v1.1.0", "1.1", false}, {"v0.9", "1.0", false},
+                {"1.1", "1.1.0", false}, {"", "1.0", false}, {"中文", "1.0", false}};
+        for (Object[] c : cases) {
+            boolean got = Version.isNewer((String) c[0], (String) c[1]);
+            if (got != ((Boolean) c[2]).booleanValue()) {
+                ok = false;
+                d.append(c[0]).append(" vs ").append(c[1]).append(" 判成了 ").append(got).append("; ");
+            }
+        }
+        if (!"1.1".equals(Version.plain("v1.1")) || !"2".equals(Version.plain("release-2"))
+                || !"".equals(Version.plain(null))) {
+            ok = false; d.append("版本号去前缀不对; ");
+        }
+        if (Version.nums("1.2.3").length != 3 || Version.nums("abc").length != 0
+                || Version.nums("999999999999999999999").length != 1) {
+            ok = false; d.append("版本号拆数字异常; ");
+        }
+        if (ok) { pass++; log.add("PASS  版本号比较：12 组新旧判断 + 去前缀 + 异常输入"); }
+        else { fail++; log.add("FAIL  版本号比较：" + d); }
     }
 
     private static String read(File f) throws Exception {

@@ -65,12 +65,38 @@
 - 6 款内置边框：无边框 / 细线灰边 / 深色描边 / 主题蓝描边 / 虚线描边 / 双线描边
 - 背景支持白底 / 自定义图片 / 磨砂半透，图片淡化 0%–90%
 
+**更新**
+- App 启动时自动查一次新版（一天最多一次），有新版弹窗：当前版本、新版本、安装包大小、更新说明，可「下载更新 / 打开发布页 / 稍后」
+- 设置 → 关于 → 「检查更新」（手动查）、「自动检查更新」（可关）
+- 查更新走三个源，谁通用谁：`version.json`（jsDelivr CDN，国内最稳）→ GitHub Releases API → raw.githubusercontent；全部失败就静默跳过，不打扰
+
 **提醒**
 - 上课前 5–30 分钟静默通知，可单独开关响铃、震动、亮屏横幅
 - 后台感知开关：关闭后 App 在后台不联网、不读位置
 - 通知点击不跳转，不打断当前操作
 
 ---
+
+## 发版（维护者）
+
+每次发版做三件事，顺序不要乱：
+
+1. `android/AndroidManifest.xml` 里 `versionCode` +1、`versionName` 改成新版本号
+2. 更新项目根目录的 `version.json`（App 查新版读的就是它）：
+
+```json
+{
+  "version": "1.1",
+  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.1",
+  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.1/xiaokebiao-1.1.apk",
+  "size": 2539874,
+  "notes": "更新说明，会显示在更新弹窗里"
+}
+```
+
+3. 提交推送，再发 Release（tag 用 `v` + 版本号，附件必须是 ASCII 名的 `.apk`）
+
+`version.json` 走 jsDelivr 有缓存，App 请求时会带 `?t=当天日期` 换 URL，所以发完当天就能读到新内容。
 
 ## 编译
 
