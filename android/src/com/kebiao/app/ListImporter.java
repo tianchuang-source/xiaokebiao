@@ -22,17 +22,30 @@ public class ListImporter {
 
     /** 块里的字段行：带冒号/中文冒号的都算字段，不是课名 */
     private static final String[] FIELDS = {
-        "周数", "校区", "上课地点", "教师", "教学班", "考核方式", "选课备注",
-        "课程学时组成", "周学时", "总学时", "学分", "备注", "学时", "节次", "星期"
+        "周数", "周次", "开课周次", "上课周次", "校区", "上课地点", "教学地点", "地点",
+        "教室", "上课教室", "场地", "教师", "任课教师", "上课教师", "主讲教师", "授课教师",
+        "教学班", "考核方式", "选课备注", "课程学时组成", "周学时", "总学时", "学分", "备注",
+        "学时", "节次", "上课节次", "时间", "上课时间", "星期"
     };
+
+    /** 周次字段的几种写法（周数 / 周次 / 开课周次…） */
+    static final String WEEK_KEYS = "周数|周次|开课周次|上课周次";
+    static final String ROOM_KEYS = "上课地点|教学地点|地点|教室|上课教室|场地";
+    static final String TEACHER_KEYS = "教师|任课教师|上课教师|主讲教师|授课教师|教师姓名|任课老师|老师";
 
     public static boolean looksLikeList(String text) {
         if (text == null) return false;
-        return text.indexOf("课表信息") >= 0 || text.indexOf("周数：") >= 0
-                || text.indexOf("周数:") >= 0;
+        if (text.indexOf("课表信息") >= 0) return true;
+        return Pattern.compile("(周数|周次|开课周次)\\s*[：:]").matcher(text).find();
     }
 
     public static ArrayList<HtmlImporter.Item> parse(String html, String text, int maxPeriod) {
+        return parse(html, text, maxPeriod, null, null);
+    }
+
+    /** 带上作息表：只写“上课时间 08:00-09:40”、没写节次时按时间反推节次 */
+    public static ArrayList<HtmlImporter.Item> parse(String html, String text, int maxPeriod,
+                                                     String[] starts, String[] ends) {
         ArrayList<HtmlImporter.Item> out = new ArrayList<HtmlImporter.Item>();
         if (html != null && html.length() > 20) {
             ArrayList<ArrayList<String>> rows = rows(html);
@@ -62,7 +75,7 @@ public class ListImporter {
                 for (int c = 0; c < cells.size(); c++) {
                     String cell = cells.get(c);
                     if (cell.indexOf("周数") >= 0 || cell.indexOf("课表信息") >= 0) continue;
-                    int[] pr = periodOf(cell, maxPeriod);
+                    int[] pr = periodOf(cell, maxPeriod, starts, ends);
                     if (pr != null) { start = pr[0]; end = pr[1]; break; }
                 }
                 startOfRow[r] = start;
@@ -75,14 +88,15 @@ public class ListImporter {
                 ArrayList<String> cells = rows.get(r);
                 for (int c = 0; c < cells.size(); c++) {
                     String cell = cells.get(c);
-                    if (cell.indexOf("周数") < 0 && cell.indexOf("上课地点") < 0) continue;
-                    parseBlock(cell, dayOfRow[r], startOfRow[r], endOfRow[r], maxPeriod, out);
+                    if (!Pattern.compile("(" + WEEK_KEYS + "|" + ROOM_KEYS + ")\\s*[：:]").matcher(cell).find())
+                        continue;
+                    parseBlock(cell, dayOfRow[r], startOfRow[r], endOfRow[r], maxPeriod, starts, ends, out);
                 }
             }
         }
         if (out.isEmpty() && text != null) {
             // 纯文本兜底：按“第X周…星期…”的顺序推进
-            parseBlock(text, 0, 0, 0, maxPeriod, out);
+            parseBlock(text, 0, 0, 0, maxPeriod, starts, ends, out);
         }
         // 输出按“周一 → 周日、当天从第 1 节起”排好
         java.util.Collections.sort(out, new java.util.Comparator<HtmlImporter.Item>() {
@@ -175,6 +189,10 @@ public class ListImporter {
 
     /** 节次：1-2 / 1~2 / 单节 3；只在“纯节次”的短文本里认，避免把“第17周”当节次 */
     static int[] periodOf(String s, int maxPeriod) {
+        return periodOf(s, maxPeriod, null, null);
+    }
+
+    static int[] periodOf(String s, int maxPeriod, String[] starts, String[] ends) {
         if (s == null) return null;
         String joined = s.replaceAll("([0-9])\\s*[-~—]\\s*\\n\\s*([0-9])", "$1-$2");
         String[] lines = joined.split("\n");
@@ -194,6 +212,11 @@ public class ListImporter {
                 if (a >= 1 && a <= maxPeriod) return new int[]{a, a};
             }
         }
+        // 这一格没写节次，但写了时间（08:00-09:40）：按作息表反推节次
+        if (starts != null && ends != null) {
+            int[] byT = TimeMap.periods(joined, starts, ends, maxPeriod);
+            if (byT != null) return byT;
+        }
         return null;
     }
 
@@ -202,10 +225,15 @@ public class ListImporter {
     /** 一个“课表信息”格子里可能挤了多门课，按“周数”重新切块 */
     static void parseBlock(String block, int day, int start, int end, int maxPeriod,
                            ArrayList<HtmlImporter.Item> out) {
+        parseBlock(block, day, start, end, maxPeriod, null, null, out);
+    }
+
+    static void parseBlock(String block, int day, int start, int end, int maxPeriod,
+                           String[] starts, String[] ends, ArrayList<HtmlImporter.Item> out) {
         ArrayList<String> chunks = splitCourses(block);
         String last = null;
         for (int i = 0; i < chunks.size(); i++) {
-            HtmlImporter.Item it = parseOne(chunks.get(i), day, start, end, maxPeriod, last);
+            HtmlImporter.Item it = parseOne(chunks.get(i), day, start, end, maxPeriod, starts, ends, last);
             if (it != null) { out.add(it); last = it.name; }
         }
     }
@@ -221,7 +249,7 @@ public class ListImporter {
             if (ln.length() == 0) continue;
             if (isJunkLine(ln)) continue;
             boolean field = isFieldLine(ln);
-            boolean newWeeks = ln.indexOf("周数") >= 0;
+            boolean newWeeks = Pattern.compile("(" + WEEK_KEYS + ")\\s*[：:]").matcher(ln).find();
             if (!field && curHasWeeks && looksLikeName(ln) || (newWeeks && curHasWeeks)) {
                 out.add(cur.toString());
                 cur.setLength(0);
@@ -229,7 +257,7 @@ public class ListImporter {
             }
             if (cur.length() > 0) cur.append('\n');
             cur.append(ln);
-            if (ln.indexOf("周数") >= 0) curHasWeeks = true;
+            if (newWeeks || ln.indexOf("周数") >= 0) curHasWeeks = true;
         }
         if (cur.length() > 0) out.add(cur.toString());
         return out;
@@ -273,12 +301,25 @@ public class ListImporter {
 
     static HtmlImporter.Item parseOne(String chunk, int day, int start, int end, int maxPeriod,
                                       String defaultName) {
-        if (chunk.indexOf("周数") < 0 && chunk.indexOf("上课地点") < 0) return null;
-        return parseOne2(chunk, day, start, end, maxPeriod, defaultName);
+        return parseOne(chunk, day, start, end, maxPeriod, null, null, defaultName);
+    }
+
+    static HtmlImporter.Item parseOne(String chunk, int day, int start, int end, int maxPeriod,
+                                      String[] starts, String[] ends, String defaultName) {
+        boolean hasWeek = Pattern.compile("(" + WEEK_KEYS + ")\\s*[：:]").matcher(chunk).find();
+        boolean hasRoom = Pattern.compile("(" + ROOM_KEYS + ")\\s*[：:]").matcher(chunk).find();
+        boolean hasTime = Pattern.compile("(时间)\\s*[：:]").matcher(chunk).find();
+        if (!hasWeek && !hasRoom && !hasTime) return null;
+        return parseOne2(chunk, day, start, end, maxPeriod, starts, ends, defaultName);
     }
 
     static HtmlImporter.Item parseOne2(String chunk, int day, int start, int end, int maxPeriod,
                                       String defaultName) {
+        return parseOne2(chunk, day, start, end, maxPeriod, null, null, defaultName);
+    }
+
+    static HtmlImporter.Item parseOne2(String chunk, int day, int start, int end, int maxPeriod,
+                                      String[] starts, String[] ends, String defaultName) {
         HtmlImporter.Item it = new HtmlImporter.Item();
         String[] lines = chunk.split("\n");
 
@@ -300,7 +341,7 @@ public class ListImporter {
         it.name = name;
 
         // 周数
-        Matcher w = Pattern.compile("周数\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
+        Matcher w = Pattern.compile("(?:" + WEEK_KEYS + ")\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
         if (w.find()) {
             String spec = readWeeks(untilField(w.group(1)));
             if (spec != null) it.weekSpec = spec;
@@ -308,12 +349,12 @@ public class ListImporter {
         if (it.weekSpec == null) it.weekSpec = "1-16";
 
         // 地点（必须是“楼名+房间号”，交给 RoomRule 判定）
-        Matcher rm = Pattern.compile("上课地点\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
+        Matcher rm = Pattern.compile("(?:" + ROOM_KEYS + ")\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
         if (rm.find()) it.room = RoomRule.fix(untilField(rm.group(1)));
         if (it.room == null) it.room = "";
 
         // 教师
-        Matcher tm = Pattern.compile("教师\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
+        Matcher tm = Pattern.compile("(?:" + TEACHER_KEYS + ")\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
         if (tm.find()) {
             String t = untilField(tm.group(1)).replaceAll("\\s+", "");
             if (Dict.teacherOk(t)) it.teacher = t;
@@ -321,11 +362,19 @@ public class ListImporter {
         if (it.teacher == null) it.teacher = "";
 
         // 节次：块里若写着“节次 1-2”以它为准
-        Matcher pm = Pattern.compile("节次\\s*[：:]\\s*(\\d{1,2})\\s*[-~—]\\s*(\\d{1,2})").matcher(chunk);
+        Matcher pm = Pattern.compile("(?:节次|上课节次)\\s*[：:]\\s*(\\d{1,2})\\s*[-~—]\\s*(\\d{1,2})").matcher(chunk);
         int s = start, e = end;
         if (pm.find()) {
             s = Integer.parseInt(pm.group(1));
             e = Integer.parseInt(pm.group(2));
+        }
+        // 只写了上课时间（08:00-09:40）：按作息表反推节次
+        if (s < 1 || e < s) {
+            Matcher timeM = Pattern.compile("(?:上课时间|时间)\\s*[：:]\\s*([^\\n]+)").matcher(chunk);
+            if (timeM.find()) {
+                int[] byT = TimeMap.periods(timeM.group(1), starts, ends, maxPeriod);
+                if (byT != null) { s = byT[0]; e = byT[1]; }
+            }
         }
         if (s < 1 || e < s) return null;
         it.start = s;

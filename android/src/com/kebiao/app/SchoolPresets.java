@@ -133,12 +133,20 @@ public class SchoolPresets {
         if (!"/".equals(path)) return out;
 
         String base = scheme + host;
-        // ① 同域名 jw. 前缀（很多学校教务就是这个子域）
         String bare = host.startsWith("www.") ? host.substring(4) : host;
-        if (!host.startsWith("jw.")) out.add(scheme + "jw." + bare + "/");
-        // ② 两个最常见的教务根路径
-        out.add(base + "/jwglxt");
-        out.add(base + "/jsxsd");
+
+        // ① 最常见的教务子域（各校习惯不同，按命中率排序）
+        String[] subs = {"jw", "jwc", "jwxt", "jiaowu", "xk", "jwgl"};
+        String cur = host.split("\\.")[0].toLowerCase();       // 已经有了就不用再加
+        for (int i = 0; i < subs.length; i++) {
+            if (subs[i].equals(cur)) continue;
+            out.add(scheme + subs[i] + "." + bare + "/");
+        }
+
+        // ② 主流教务系统的根路径（正方 / 强智 / 金智URP / 青果 / 汇文 / 新教务）
+        String[] paths = {"/jwglxt", "/jsxsd", "/jwxt", "/academic", "/eams",
+                "/jwweb", "/jwc", "/dean", "/jw", "/urp", "/login"};
+        for (int i = 0; i < paths.length; i++) out.add(base + paths[i]);
         return out;
     }
 

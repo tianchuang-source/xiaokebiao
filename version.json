@@ -1,7 +1,7 @@
 {
-  "version": "1.1",
-  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.1",
-  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.1/xiaokebiao-1.1.apk",
-  "size": 2539874,
-  "notes": "v1.1\n\n· 新增：App 启动时自动检查新版（一天一次），发现新版弹窗提示，可直接下载安装包；设置 → 关于 里有「检查更新」和「自动检查更新」开关\n· 作息时间改一节，后面自动按「一节课 45 分钟 + 课间 10 分钟」顺延，午休等大间隔保持不变；另有「按 45+10 重排」一键整理\n· 覆盖安装，课表与设置都不会丢"
+  "version": "1.2",
+  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.2",
+  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.2/xiaokebiao-1.2.apk",
+  "size": 2552631,
+  "notes": "v1.2\n\n· 识别更稳：新增转置课表（星期在行首、节次在表头）、只写时间不写节次也能按作息表反推节次；表头支持 周一/星期1/MON 等写法，节次支持 1、2 / ①② / Ⅰ-Ⅱ\n· 适配更强：嵌套 iframe 递归抓取（最多 3 层）、官网「找入口」自动列出教务系统候选、常见子域与根路径自动探测\n· 周次更准：单周 1-16 周的课过了最后一周不再出现；非本周课程默认不显示，打开也只在本课开课区间内垫底\n· 更流畅：课表每帧排版/日期/对象全部缓存并做 vsync 对齐，滑动与切周不再掉帧\n· 更好看：页面切换、标签切换、设置二级弹窗都有过场动画\n· 覆盖安装，课表与设置都不会丢"
 }

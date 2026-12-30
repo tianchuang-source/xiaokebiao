@@ -65,6 +65,7 @@ public class TimetableView extends View {
     private int todayDay = 0;
     private final ArrayList<Block> blocks = new ArrayList<Block>();
     private float downX, downY;
+    private long downTime;
 
     /* 左右滑动切周 */
     private ArrayList<Block> sideBlocks;
@@ -73,6 +74,10 @@ public class TimetableView extends View {
     private boolean dragging;
     private ValueAnimator anim;
 
+    /** 复用画布上的临时矩形，避免每帧 new RectF（滑动时每秒 60 次） */
+    private final RectF tmpRect = new RectF();
+    private final RectF tmpRect2 = new RectF();
+
     private static String bgCachePath = null;
     private static Bitmap bgCacheBmp = null;
 
@@ -80,6 +85,15 @@ public class TimetableView extends View {
         Store.Course c;
         boolean active;
         float l, t, r, b;
+
+        /* 下面这些是“画一次就够”的缓存：每帧重建 StaticLayout / 重新省略号截断会直接掉帧 */
+        String nameKey;          // 名字 + 可用宽度，变了才重建
+        StaticLayout nameLayout;
+        String roomKey;
+        CharSequence roomText;
+        String teacherKey;
+        CharSequence teacherText;
+        String badge;
     }
 
     public TimetableView(Context c) {
@@ -210,8 +224,10 @@ public class TimetableView extends View {
                 Store.Course c = all.get(i);
                 if (st.isActive(c, wk)) {
                     list.add(c);
-                } else if (weekCount(c) >= 2) {
-                    // 只上一两周的临时课（比如“第16周”那次），不在非本周里占位
+                } else if (weekCount(c) >= 2 && st.spansWeek(c, wk)) {
+                    // 只上一两周的临时课（比如“第16周”那次），不在非本周里占位；
+                    // 而且只在它自己的开课区间内占位——单周1-16周的课，第16周之后就别再出现了。
+                    // 另外：用户要求非本周课程不显示，showOtherWeek 默认关，打开才走这里。
                     other.add(c);
                 }
             }
@@ -337,9 +353,22 @@ public class TimetableView extends View {
 
     /* ---------------- 绘制 ---------------- */
 
+    /** 上一帧的实际绘制耗时（毫秒），60 帧的预算是 16.6ms */
+    private long lastDrawMs = 0;
+
+    public long lastDrawMs() { return lastDrawMs; }
+
     @Override
     protected void onDraw(Canvas c) {
         if (st == null) return;
+        long t0 = System.nanoTime();
+        drawFrame(c);
+        long ms = (System.nanoTime() - t0) / 1000000L;
+        // 取一点滑动平均，避免偶发抖动看不出趋势
+        lastDrawMs = lastDrawMs == 0 ? ms : (lastDrawMs * 7 + ms) / 8;
+    }
+
+    private void drawFrame(Canvas c) {
         int w = getWidth();
         int cur = st.currentWeek();
 
@@ -453,17 +482,30 @@ public class TimetableView extends View {
         bgCacheBmp = null;
     }
 
-    private void drawHeader(Canvas c, int w, int wk) {
-        Calendar monday = st.dateOf(wk, 1);
+    /* 表头日期缓存：日期同一周不会变，没必要每帧重建 7 个 Calendar */
+    private int hdrWeek = -1;
+    private int hdrDays = -1;
+    private String hdrMonth = "";
+    private String[] hdrNums = new String[7];
 
+    private void drawHeader(Canvas c, int w, int wk) {
+        if (hdrWeek != wk || hdrDays != days || hdrNums[0] == null) {
+            hdrWeek = wk;
+            hdrDays = days;
+            Calendar monday = st.dateOf(wk, 1);
+            hdrMonth = (monday.get(Calendar.MONTH) + 1) + "月";
+            for (int d = 1; d <= days; d++) {
+                Calendar day = st.dateOf(wk, d);
+                hdrNums[d - 1] = String.valueOf(day.get(Calendar.DAY_OF_MONTH));
+            }
+        }
         tp.setTypeface(Typeface.DEFAULT);
         tp.setTextAlign(Paint.Align.CENTER);
         tp.setColor(C_SUB);
         tp.setTextSize(dp(10));
-        c.drawText((monday.get(Calendar.MONTH) + 1) + "月", gutter / 2f, headerH * 0.62f, tp);
+        c.drawText(hdrMonth, gutter / 2f, headerH * 0.62f, tp);
 
         for (int d = 1; d <= days; d++) {
-            Calendar day = st.dateOf(wk, d);
             float cx = gutter + (d - 0.5f) * colW;
             boolean today = (d == todayDay);
             tp.setTextSize(dp(10.5f));
@@ -473,7 +515,7 @@ public class TimetableView extends View {
             tp.setTextSize(dp(14));
             tp.setTypeface(today ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
             tp.setColor(today ? C_TODAY : C_TEXT);
-            c.drawText(String.valueOf(day.get(Calendar.DAY_OF_MONTH)), cx, dp(33), tp);
+            c.drawText(hdrNums[d - 1], cx, dp(33), tp);
             if (today) {
                 pFill.setColor(C_TODAY);
                 c.drawCircle(cx, dp(38.5f), dp(1.6f), pFill);
@@ -510,10 +552,11 @@ public class TimetableView extends View {
     }
 
     private void drawBlock(Canvas c, Block b) {
-        RectF r = new RectF(b.l, b.t, b.r, b.b);
+        RectF r = tmpRect;
+        r.set(b.l, b.t, b.r, b.b);
         if (r.height() < dp(8) || r.width() < dp(8)) return;
         int base = Store.colorOf(b.c.color, 0xFF4C7DF0);
-        boolean parity = Store.parityOf(b.c.weekSpec) != 0;
+        int parity = Store.parityOf(b.c.weekSpec);
 
         int oa = Math.max(5, Math.min(95, st.otherWeekAlpha)) * 255 / 100;
         pFill.setColor(base);
@@ -524,25 +567,35 @@ public class TimetableView extends View {
         float innerW = r.width() - pad * 2;
         if (innerW < dp(6)) return;
 
-        String badge = null;
-        if (!b.active) badge = "非本周";
-        else if (Store.parityOf(b.c.weekSpec) == 1) badge = "单周";
-        else if (Store.parityOf(b.c.weekSpec) == 2) badge = "双周";
+        if (b.badge == null) {
+            if (!b.active) b.badge = "非本周";
+            else if (parity == 1) b.badge = "单周";
+            else if (parity == 2) b.badge = "双周";
+        }
+        String badge = b.badge;
         float badgeH = badge != null ? dp(12) : 0;
 
         int textAlpha = b.active ? 255 : Math.max(70, oa);
         float top = r.top + dp(4);
 
-        tp.setTextAlign(Paint.Align.LEFT);
-        tp.setTypeface(Typeface.DEFAULT_BOLD);
-        tp.setTextSize(dp(11.5f));
-        tp.setColor(0xFFFFFFFF);
-        tp.setAlpha(textAlpha);
-
-        StaticLayout sl = wrap(b.c.name, (int) innerW);
+        // 课名排版：宽度/文字没变就沿用上次的 StaticLayout（这是最贵的一步）
+        String nk = ((int) innerW) + "|" + b.c.name;
+        if (!nk.equals(b.nameKey) || b.nameLayout == null) {
+            b.nameKey = nk;
+            tp.setTextSize(dp(11.5f));
+            tp.setTypeface(Typeface.DEFAULT_BOLD);
+            b.nameLayout = wrap(b.c.name, (int) innerW);
+        }
+        StaticLayout sl = b.nameLayout;
         float maxH = Math.max(dp(12), r.height() - dp(8) - badgeH - dp(1));
         float nameH = Math.min(sl.getHeight(), maxH);
+        if (nameH <= 0) return;
 
+        tp.setTypeface(Typeface.DEFAULT_BOLD);
+        tp.setTextSize(dp(11.5f));
+        tp.setTextAlign(Paint.Align.LEFT);
+        tp.setColor(0xFFFFFFFF);
+        tp.setAlpha(textAlpha);
         c.save();
         c.clipRect(r.left + pad, top, r.left + pad + innerW, top + nameH);
         c.translate(r.left + pad, top);
@@ -551,19 +604,35 @@ public class TimetableView extends View {
 
         float y = top + nameH + dp(1);
         float lineH = dp(11.5f);
+        float iw = (int) innerW;
 
         if (b.c.room != null && b.c.room.length() > 0 && y + lineH <= r.bottom - badgeH - dp(2)) {
+            String rk = ((int) iw) + "|" + b.c.room;
+            if (!rk.equals(b.roomKey) || b.roomText == null) {
+                b.roomKey = rk;
+                tp.setTypeface(Typeface.DEFAULT);
+                tp.setTextSize(dp(8.8f));
+                b.roomText = TextUtils.ellipsize("@" + b.c.room, tp, iw, TextUtils.TruncateAt.END);
+            }
             tp.setTypeface(Typeface.DEFAULT);
             tp.setTextSize(dp(8.8f));
             tp.setAlpha(Math.min(255, textAlpha));
-            CharSequence s = TextUtils.ellipsize("@" + b.c.room, tp, innerW, TextUtils.TruncateAt.END);
+            CharSequence s = b.roomText;
             c.drawText(s, 0, s.length(), r.left + pad, y + tp.getTextSize() * 0.92f, tp);
             y += lineH;
         }
         if (b.c.teacher != null && b.c.teacher.length() > 0 && y + lineH <= r.bottom - badgeH - dp(2)) {
+            String tk = ((int) iw) + "|" + b.c.teacher;
+            if (!tk.equals(b.teacherKey) || b.teacherText == null) {
+                b.teacherKey = tk;
+                tp.setTypeface(Typeface.DEFAULT);
+                tp.setTextSize(dp(8.8f));
+                b.teacherText = TextUtils.ellipsize(b.c.teacher, tp, iw, TextUtils.TruncateAt.END);
+            }
+            tp.setTypeface(Typeface.DEFAULT);
             tp.setTextSize(dp(8.8f));
             tp.setAlpha((int) (textAlpha * 0.85f));
-            CharSequence s = TextUtils.ellipsize(b.c.teacher, tp, innerW, TextUtils.TruncateAt.END);
+            CharSequence s = b.teacherText;
             c.drawText(s, 0, s.length(), r.left + pad, y + tp.getTextSize() * 0.92f, tp);
         }
 
@@ -573,7 +642,8 @@ public class TimetableView extends View {
             tp.setAlpha(255);
             float tw = tp.measureText(badge);
             float bw = Math.min(tw + dp(7), innerW);
-            RectF pr = new RectF(r.left + pad, r.bottom - dp(13), r.left + pad + bw, r.bottom - dp(3));
+            RectF pr = tmpRect2;
+            pr.set(r.left + pad, r.bottom - dp(13), r.left + pad + bw, r.bottom - dp(3));
             pPill.setColor(b.active ? 0x40FFFFFF : 0x33FFFFFF);
             c.drawRoundRect(pr, dp(3), dp(3), pPill);
             tp.setColor(0xFFFFFFFF);
@@ -605,6 +675,7 @@ public class TimetableView extends View {
                 if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                 downX = e.getX();
                 downY = e.getY();
+                downTime = System.currentTimeMillis();
                 dragging = false;
                 dragX = 0;
                 sideBlocks = null;
@@ -629,7 +700,8 @@ public class TimetableView extends View {
                     if (nx < -lim) nx = -lim;
                     if (sideBlocks == null) nx *= 0.28f; // 到第一周/最后一周，更粘
                     dragX = nx;
-                    invalidate();
+                    if (Build.VERSION.SDK_INT >= 16) postInvalidateOnAnimation();
+                    else invalidate();
                     return true;
                 }
                 return true;
@@ -641,6 +713,25 @@ public class TimetableView extends View {
                     boolean flip = sideBlocks != null && Math.abs(dragX) > getWidth() * 0.20f;
                     settle(flip);
                     return true;
+                }
+                boolean steady = Math.abs(e.getX() - downX) < dp(8) && Math.abs(e.getY() - downY) < dp(8);
+                // 长按空白处：报一下最近一帧的绘制耗时，方便确认是不是够 60 帧（16.6ms）
+                if (e.getActionMasked() == MotionEvent.ACTION_UP && steady
+                        && System.currentTimeMillis() - downTime > 550) {
+                    boolean onBlock = false;
+                    for (int i = 0; i < blocks.size(); i++) {
+                        Block b = blocks.get(i);
+                        if (e.getX() >= b.l && e.getX() <= b.r && e.getY() >= b.t && e.getY() <= b.b) {
+                            onBlock = true;
+                            break;
+                        }
+                    }
+                    if (!onBlock) {
+                        android.widget.Toast.makeText(getContext(),
+                                "最近一帧绘制 " + lastDrawMs + " 毫秒（≤16 毫秒即 60 帧）",
+                                android.widget.Toast.LENGTH_SHORT).show();
+                        return true;
+                    }
                 }
                 if (e.getActionMasked() == MotionEvent.ACTION_UP
                         && Math.abs(e.getX() - downX) < dp(8) && Math.abs(e.getY() - downY) < dp(8)) {
@@ -682,7 +773,7 @@ public class TimetableView extends View {
         va.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
             @Override public void onAnimationUpdate(ValueAnimator a) {
                 dragX = ((Float) a.getAnimatedValue()).floatValue();
-                invalidate();
+                postInvalidateOnAnimation();
             }
         });
         va.addListener(new Animator.AnimatorListener() {

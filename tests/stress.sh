@@ -8,8 +8,25 @@ SRC=android/src/com/kebiao/app
 OUT=/tmp/kbstress
 rm -rf $OUT && mkdir -p $OUT
 $JDK/bin/javac -nowarn -encoding UTF-8 -cp "$AJ" -d $OUT \
-  $SRC/HtmlImporter.java $SRC/JsonImporter.java $SRC/ListImporter.java $SRC/SchoolData.java \
+  $SRC/HtmlImporter.java $SRC/TimeMap.java $SRC/JsonImporter.java $SRC/ListImporter.java $SRC/SchoolData.java \
   $SRC/SchoolPresets.java $SRC/ImportQA.java $SRC/CourseKey.java $SRC/GluedImporter.java \
   $SRC/Dict.java $SRC/RoomRule.java $SRC/Ics.java $SRC/Consistency.java $SRC/Store.java \
   tests/StressTest.java
-cd tests && $JDK/bin/java -Xss8m -cp "$OUT:$AJ" com.kebiao.app.StressTest
+cd tests
+echo "—— 常规内存 ——"
+$JDK/bin/java -Xss8m -cp "$OUT:$AJ" com.kebiao.app.StressTest
+echo
+echo "—— 低内存手机（堆限制 96MB）——"
+$JDK/bin/java -Xss8m -Xmx96m -cp "$OUT:$AJ" com.kebiao.app.StressTest
+
+# 安装包完整性（存在就查）
+APK=../课表.apk
+if [ -f "$APK" ]; then
+  echo
+  echo "—— 安装包完整性 ——"
+  BT=/tmp/sdk/android-14
+  $BT/aapt2 dump badging "$APK" | head -1
+  $BT/zipalign -c -v 4 "$APK" >/dev/null && echo "PASS  zipalign 对齐正常"
+  $BT/apksigner verify "$APK" && echo "PASS  签名校验通过"
+  unzip -t "$APK" >/dev/null && echo "PASS  压缩包结构完整"
+fi

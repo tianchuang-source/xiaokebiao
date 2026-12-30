@@ -51,7 +51,7 @@ public class HtmlImporter {
     /** 周次串 */
     private static final Pattern WEEKTOK = Pattern.compile(
             "第?\\d{1,2}(\\s*[-–—－~～﹘至]\\s*\\d{1,2})?\\s*周"
-                    + "(\\s*[(（]?\\s*[单双]\\s*(周)?\\s*[)）]?)?"
+                    + "(\\s*[(（]\\s*[单双]\\s*(周)?\\s*[)）]|\\s*[单双]\\s*周)?"
                     + "(\\s*[,，、;；]\\s*第?\\d{1,2}(\\s*[-–—－~～﹘至]\\s*\\d{1,2})?\\s*周"
                     + "(\\s*[(（]?\\s*[单双]\\s*(周)?\\s*[)）]?)?)*");
     /** 单元格里自己写的节次：(5-6节) / 第9-10节 / 3-4节 */
@@ -77,13 +77,27 @@ public class HtmlImporter {
 
     /** 多路识别：表格结构 + 逐表、表格文字分列、页面文字分列，结果并集去重 */
     public static ArrayList<Item> parseAll(String html, String text) {
-        ArrayList<Item> out = parseHtml(html);
+        return parseAll(html, text, null, null);
+    }
+
+    /**
+     * 同上，但带上用户设置的作息表：页面只写“08:00-09:40”这种时间、没写“第1-2节”时，
+     * 按作息表反推节次（比按行号往后数可靠，有午休/大课间也不会错位）。
+     */
+    public static ArrayList<Item> parseAll(String html, String text, String[] starts, String[] ends) {
+        ArrayList<Item> out = parseHtml(html, starts, ends);
         // 竖表（一行一门课：课程/星期/节次/周次/教师/地点）单独走列名对齐
-        out = union(out, parseListTable(html));
-        out = union(out, parseGridText(toText(html == null ? "" : html)));
-        out = union(out, parseGridText(text));
-        out = union(out, parseCardText(text));
+        out = union(out, parseListTable(html, starts, ends));
+        out = union(out, parseGridText(toText(html == null ? "" : html), starts, ends));
+        out = union(out, parseGridText(text, starts, ends));
+        out = union(out, parseCardText(text, starts, ends));
         return dedupe(out);
+    }
+
+    /** 按作息表把时间段换成节次；没有时间或没有作息表就返回 null */
+    static int[] byTime(String text, String[] starts, String[] ends) {
+        if (starts == null || ends == null) return null;
+        return TimeMap.periods(text, starts, ends, MAX_PERIOD);
     }
 
     /**
@@ -91,6 +105,10 @@ public class HtmlImporter {
      * 上一行是课名，后面几行是周次/地点/教师。很多新版教务的“课表详情”就是这种。
      */
     public static ArrayList<Item> parseCardText(String txt) {
+        return parseCardText(txt, null, null);
+    }
+
+    public static ArrayList<Item> parseCardText(String txt, String[] starts, String[] ends) {
         ArrayList<Item> out = new ArrayList<Item>();
         if (txt == null) return out;
         String[] lines = txt.replace('\u00a0', ' ').split("\n");
@@ -100,6 +118,7 @@ public class HtmlImporter {
             if (head.length() > 24) continue;
             int day = dayOf(head);
             int[] pr = periodsOf(head);
+            if (pr == null) pr = byTime(head, starts, ends);      // “周三 08:00-09:40”
             if (day <= 0 || pr == null) continue;
             if (!head.matches(".*(星期|周|礼拜)[一二三四五六日天].*")) continue;
 
@@ -155,6 +174,10 @@ public class HtmlImporter {
     }
 
     public static ArrayList<Item> parseHtml(String raw) {
+        return parseHtml(raw, null, null);
+    }
+
+    public static ArrayList<Item> parseHtml(String raw, String[] starts, String[] ends) {
         ArrayList<Item> out = new ArrayList<Item>();
         if (raw == null) return out;
         String html = cleanDocument(raw);
@@ -163,11 +186,11 @@ public class HtmlImporter {
         // 逐张表单独解析，取识别出课程最多的那张；再把别的表里独有的课补上
         ArrayList<String> tabs = splitTables(html);
         for (int i = 0; i < tabs.size(); i++) {
-            ArrayList<Item> r = parseTable(tabs.get(i));
+            ArrayList<Item> r = parseTable(tabs.get(i), starts, ends);
             if (r.size() > out.size()) out = r;
             else if (!r.isEmpty()) out = union(out, r);
         }
-        if (tabs.isEmpty()) return parseTable(html);
+        if (tabs.isEmpty()) return parseTable(html, starts, ends);
         return out;
     }
 
@@ -200,6 +223,10 @@ public class HtmlImporter {
     }
 
     static ArrayList<Item> parseTable(String html) {
+        return parseTable(html, null, null);
+    }
+
+    static ArrayList<Item> parseTable(String html, String[] starts, String[] ends) {
         ArrayList<Item> out = new ArrayList<Item>();
 
         ArrayList<Row> rows = new ArrayList<Row>();
@@ -226,7 +253,10 @@ public class HtmlImporter {
             ArrayList<Integer> ds = dayList(rows.get(i));
             if (ds != null) { headerIdx = i; dayList = ds; break; }
         }
-        if (headerIdx < 0 || dayList == null) return out;
+        if (headerIdx < 0 || dayList == null) {
+            // 没有“星期表头”：再试转置表（星期在行首、节次在表头，URP/新教务常见）
+            return parseTransposedTable(rows, starts, ends);
+        }
 
         // 表格实际列宽（总和），天数按“最右侧 N 列”对齐：
         // 教务表格左侧常有多余的“上午/下午”分组列，不能按表头列号硬对
@@ -268,7 +298,18 @@ public class HtmlImporter {
                 int[] pr = periodsOf(lt);
                 if (pr != null) { sp = pr[0]; ep = pr[1]; labelIdx = i; break; }
             }
-            if (labelIdx < 0) { sp = lastEnd + 1; ep = sp; }
+            if (labelIdx < 0) {
+                // 行首有时是时间而不是节次（“08:00-09:40”）：按作息表换算，别按行号硬数
+                int[] tp = list.isEmpty() ? null : byTime(list.get(0).text, starts, ends);
+                if (tp != null) {
+                    sp = tp[0];
+                    ep = tp[1];
+                    labelIdx = 0;
+                } else {
+                    sp = lastEnd + 1;
+                    ep = sp;
+                }
+            }
             lastEnd = Math.max(lastEnd, ep);
 
             for (int i = 0; i < list.size(); i++) {
@@ -294,6 +335,10 @@ public class HtmlImporter {
      * 有的学校课表在 iframe / 异步渲染里，拿不到 table 标签，但文字是对的。
      */
     public static ArrayList<Item> parseGridText(String txt) {
+        return parseGridText(txt, null, null);
+    }
+
+    public static ArrayList<Item> parseGridText(String txt, String[] starts, String[] ends) {
         ArrayList<Item> out = new ArrayList<Item>();
         if (txt == null) return out;
         String t = txt.replace('\u00a0', ' ');
@@ -314,7 +359,7 @@ public class HtmlImporter {
                 break;
             }
         }
-        if (dayCols == null) return out;
+        if (dayCols == null) return parseTransposed(lines, starts, ends);
 
         int sp = 0, ep = 0, lastEnd = 0;
         ArrayList<String> row = null;
@@ -323,6 +368,7 @@ public class HtmlImporter {
             if (line.trim().isEmpty()) continue;
             String[] cols = line.split("\t");
             int[] pr = cols.length > 0 ? periodsOf(cols[0]) : null;
+            if (pr == null && cols.length > 0) pr = byTime(cols[0], starts, ends);
             // 以 tab 开头 = 同一行里某些单元格的续行（单元格内 <br> 造成的），按列合并
             if (row != null && cols.length > 1 && cols[0].trim().isEmpty()) {
                 for (int c = 0; c < cols.length && c < row.size(); c++) {
@@ -348,6 +394,92 @@ public class HtmlImporter {
             }
         }
         if (row != null && sp > 0) flushRow(row, dayCols, sp, ep, out);
+        return dedupe(out);
+    }
+
+    /**
+     * 转置表：星期在行首、节次在表头（URP / 部分新教务的“按周课表”就是这么排的）。
+     * 只在上面的“星期表头”路子失败时才走这里。
+     */
+    private static ArrayList<Item> parseTransposed(String[] lines, String[] starts, String[] ends) {
+        ArrayList<Item> out = new ArrayList<Item>();
+        int hi = -1;
+        int[] ps = null, pe = null;
+        for (int i = 0; i < Math.min(lines.length, 80); i++) {
+            String[] cols = lines[i].split("\t");
+            if (cols.length < 4) continue;
+            int[] xs = new int[cols.length], xe = new int[cols.length];
+            int n = 0;
+            for (int c = 0; c < cols.length; c++) {
+                int[] pr = periodsOf(cols[c]);
+                if (pr == null) pr = byTime(cols[c], starts, ends);
+                if (pr != null && pr[0] > 0) { xs[c] = pr[0]; xe[c] = Math.max(pr[0], pr[1]); n++; }
+            }
+            if (n >= 3) { hi = i; ps = xs; pe = xe; break; }
+        }
+        if (hi < 0) return out;
+
+        for (int i = hi + 1; i < lines.length; i++) {
+            String[] cols = lines[i].split("\t");
+            if (cols.length < 2) continue;
+            int day = dayOf(cols[0]);
+            if (day <= 0) continue;
+            for (int c = 1; c < cols.length && c < ps.length; c++) {
+                if (ps[c] <= 0) continue;
+                String s = cols[c].trim();
+                if (s.isEmpty() || isSeparator(s)) continue;
+                parseCell(s, day, ps[c], pe[c], out);
+            }
+        }
+        return dedupe(out);
+    }
+
+    /**
+     * 转置表：每一行是「星期X + 各节的课」，表头一行是「第1-2节 / 第3-4节 …」。
+     * 只在常规（星期在表头）识别失败时才走，避免把正常课表读错。
+     */
+    private static ArrayList<Item> parseTransposedTable(ArrayList<Row> rows,
+                                                        String[] starts, String[] ends) {
+        ArrayList<Item> out = new ArrayList<Item>();
+        if (rows == null) return out;
+
+        // 表头：至少 3 个格子能认出节次
+        int hi = -1;
+        int[] ps = null, pe = null;
+        for (int r = 0; r < rows.size(); r++) {
+            Row row = rows.get(r);
+            if (row.cells.size() < 3) continue;
+            int[] xs = new int[row.cells.size()], xe = new int[row.cells.size()];
+            int n = 0;
+            for (int c = 0; c < row.cells.size(); c++) {
+                String t = row.cells.get(c).text == null ? "" : row.cells.get(c).text.trim();
+                int[] pr = t.length() <= 18 ? periodsOf(t) : null;
+                if (pr == null && t.length() <= 18) pr = byTime(t, starts, ends);
+                if (pr != null && pr[0] > 0) { xs[c] = pr[0]; xe[c] = Math.max(pr[0], pr[1]); n++; }
+            }
+            if (n >= 3) { hi = r; ps = xs; pe = xe; break; }
+        }
+        if (hi < 0 || ps == null) return out;
+
+        int dayRows = 0;
+        for (int r = hi + 1; r < rows.size(); r++) {
+            Row row = rows.get(r);
+            if (row.cells.isEmpty()) continue;
+            String first = row.cells.get(0).text == null ? "" : row.cells.get(0).text.trim();
+            int day = first.length() <= 10 ? dayOf(first) : 0;
+            if (day <= 0) continue;
+            dayRows++;
+            for (int c = 1; c < row.cells.size() && c < ps.length; c++) {
+                if (ps[c] <= 0) continue;
+                String s2 = row.cells.get(c).text;
+                if (s2 == null) continue;
+                s2 = s2.trim();
+                if (s2.isEmpty() || isSeparator(s2)) continue;
+                parseCell(s2, day, ps[c], pe[c], out);
+            }
+        }
+        // 太少说明这根本不是课表（比如只有一行“星期一 …”的说明文字），别乱认
+        if (dayRows < 2) out.clear();
         return dedupe(out);
     }
 
@@ -385,7 +517,17 @@ public class HtmlImporter {
         String t = s.replaceAll("\\s", "");
         Matcher m = Pattern.compile("(星期|周|礼拜)([一二三四五六日天])").matcher(t);
         if (m.find()) return dayIdx(m.group(2));
+        // “星期1 / 周1 / 星期 7”
+        Matcher m2 = Pattern.compile("(星期|周|礼拜)\\s*([1-7])\\b").matcher(t);
+        if (m2.find()) return parseInt(m2.group(2), 0);
         if (t.matches("[一二三四五六日天]")) return dayIdx(t);
+        // 英文表头：Mon / Monday / TUE. / Mon(12/07)
+        String e = t.toUpperCase();
+        String[][] en = {{"MON", "1"}, {"TUE", "2"}, {"WED", "3"}, {"THU", "4"}, {"FRI", "5"},
+                {"SAT", "6"}, {"SUN", "7"}};
+        for (int i = 0; i < en.length; i++) {
+            if (e.startsWith(en[i][0])) return parseInt(en[i][1], 0);
+        }
         if (t.matches("\\d{1,2}/\\d{1,2}.*")) {
             // “12/07” 这种日期型表头：交给日期差判断，这里不处理
             return 0;
@@ -426,6 +568,14 @@ public class HtmlImporter {
             if (a >= 1 && a <= 16) return new int[]{a, a};
         }
         return null;
+    }
+
+    /** 罗马数字 Ⅰ…Ⅻ → 1…12（部分教务系统的节次用罗马数字） */
+    static String roman(String s) {
+        String r = s;
+        String[] rn = {"Ⅻ", "Ⅺ", "Ⅹ", "Ⅸ", "Ⅷ", "Ⅶ", "Ⅵ", "Ⅴ", "Ⅳ", "Ⅲ", "Ⅱ", "Ⅰ"};
+        for (int i = 0; i < rn.length; i++) r = r.replace(rn[i], String.valueOf(12 - i));
+        return r;
     }
 
     private static String cnNum(String s) {
@@ -608,10 +758,14 @@ public class HtmlImporter {
             // 没有周次信息：只有确实带场地/教师节次的才算课程，图例一律丢掉
             if (it.room.isEmpty() && it.teacher.isEmpty()) return null;
             weeks = "1-30";
-        } else if (weeks.matches(".*[（(]\\s*[单双]\\s*[)）].*") == false && bodyText.contains("单周")) {
-            weeks = weeks + "单";
-        } else if (weeks.matches(".*[（(]\\s*[单双]\\s*[)）].*") == false && bodyText.contains("双周")) {
-            weeks = weeks + "双";
+        } else if (!weeks.matches(".*[（(]\\s*[单双]\\s*[)）].*")) {
+            // “单双周”= 每周都上，不能加成“双周”；只有明确写单/双周才加后缀
+            boolean both = bodyText.contains("单双周") || bodyText.contains("单双");
+            if (!both) {
+                boolean odd = bodyText.contains("单周"), even = bodyText.contains("双周");
+                if (odd && !even) weeks = weeks + "单";
+                else if (even && !odd) weeks = weeks + "双";
+            }
         }
         it.weekSpec = weeks;
 
@@ -659,7 +813,10 @@ public class HtmlImporter {
     /** 从一段文字里抽周次，如 1-16周 / 1-8,10-16周 / 2-12周(双) / 第13周 */
     static String findWeeks(String s) {
         if (s == null) return null;
-        Matcher m = WEEKTOK.matcher(s.replace('\u00a0', ' ').replace('（', '(').replace('）', ')'));
+        // “单双周”= 每周都上：先把这层意思摘掉，否则会被后面的单/双周判断误判成“单周”
+        String norm = s.replace("单双周", "全周").replace("单双", "全")
+                .replace('\u00a0', ' ').replace('（', '(').replace('）', ')');
+        Matcher m = WEEKTOK.matcher(norm);
         String best = null;
         while (m.find()) {
             String w = m.group().trim();
@@ -704,6 +861,10 @@ public class HtmlImporter {
      * 这种表按列名对齐直接读，比套网格解析稳。
      */
     static ArrayList<Item> parseListTable(String html) {
+        return parseListTable(html, null, null);
+    }
+
+    static ArrayList<Item> parseListTable(String html, String[] starts, String[] ends) {
         ArrayList<Item> out = new ArrayList<Item>();
         if (html == null) return out;
         ArrayList<String> tables = splitTables(html);
@@ -753,6 +914,7 @@ public class HtmlImporter {
                 int day = col[1] >= 0 ? dayOf(at(cs, col[1])) : 0;
                 if (day <= 0) day = numDay(at(cs, col[1]));
                 int[] pr = col[2] >= 0 ? periodsOf(at(cs, col[2])) : null;
+                if (pr == null && col[2] >= 0) pr = byTime(at(cs, col[2]), starts, ends);
                 if (day < 1 || day > 7 || pr == null) continue;
                 String nm = cleanName(name);
                 if (nm.length() < 2 || nm.length() > 40) continue;

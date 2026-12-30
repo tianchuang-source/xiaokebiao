@@ -149,6 +149,20 @@ public class PdfImporter {
                 }
                 if (raw.length() > 0) res.raw = raw.toString();
             }
+            // ③ 再退一步：整页当纯文本，走和“网页/粘贴文本”同一套识别（带作息表，能按时间推节次）
+            if (all.isEmpty() && plainText != null && plainText.trim().length() > 0) {
+                Store st = Store.get(ctx);
+                ArrayList<HtmlImporter.Item> its =
+                        HtmlImporter.parseAll("", plainText, st.timeStart, st.timeEnd);
+                for (HtmlImporter.Item it : its) {
+                    Store.Course c = new Store.Course(it.name, it.day,
+                            Math.max(1, it.start), Math.max(it.start, it.end), it.weekSpec);
+                    c.teacher = it.teacher == null ? "" : it.teacher;
+                    c.room = it.room == null ? "" : it.room;
+                    all.add(c);
+                }
+                if (!all.isEmpty() && (res.raw == null || res.raw.length() == 0)) res.raw = plainText;
+            }
             res.courses.addAll(dedupe(all));
             if (res.courses.isEmpty()) res.error = "未识别到课程";
         } catch (Throwable t) {

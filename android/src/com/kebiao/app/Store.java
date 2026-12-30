@@ -261,6 +261,12 @@ public class Store {
             firstWeekOdd = o.optBoolean("firstWeekOdd", true);
             showWeekend = o.optBoolean("showWeekend", true);
             showOtherWeek = o.optBoolean("showOtherWeek", false);
+            // 1.2：不少同学把“非本周半透明占位”当成真课（尤其单周课过了最后一周还在显示），
+            // 升级时统一关一次；之后仍可在「显示与外观」里自己打开。
+            if (!sp.getBoolean("ghostOff12", false)) {
+                showOtherWeek = false;
+                sp.edit().putBoolean("ghostOff12", true).apply();
+            }
             otherWeekAlpha = Math.max(5, Math.min(95, o.optInt("otherWeekAlpha", 35)));
             remindOn = o.optBoolean("remindOn", true);
             remindLead = Math.max(1, Math.min(60, o.optInt("remindLead", 10)));
@@ -507,7 +513,26 @@ public class Store {
         public int parity = 0;   // 0 全部, 1 单, 2 双
     }
 
+    /** 周次解析结果的缓存：课表每次重绘会对每门课反复问“这周上不上”，不缓存会很卡 */
+    private static final java.util.HashMap<String, WSpec> WEEK_CACHE =
+            new java.util.LinkedHashMap<String, WSpec>(128, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, WSpec> e) {
+                    return size() > 400;
+                }
+            };
+
     public static WSpec parseWeeks(String raw) {
+        String key = raw == null ? "" : raw;
+        synchronized (WEEK_CACHE) {
+            WSpec hit = WEEK_CACHE.get(key);
+            if (hit != null) return hit;
+        }
+        WSpec out = parseWeeks0(key);
+        synchronized (WEEK_CACHE) { WEEK_CACHE.put(key, out); }
+        return out;
+    }
+
+    private static WSpec parseWeeks0(String raw) {
         WSpec out = new WSpec();
         String s = raw == null ? "" : raw;
         s = s.replace("\u3000", " ").replace("\u00a0", " ");
@@ -605,11 +630,43 @@ public class Store {
     }
 
     public boolean isActive(Course c, int week) {
-        WSpec p = parseWeeks(c.weekSpec);
+        return activeIn(c.weekSpec, week, firstWeekOdd);
+    }
+
+    /** 这门课真正要上的第一周（含）；周次认不出返回 -1 */
+    public int firstActiveWeek(Course c) {
+        int[] sp = spanOf(c.weekSpec, firstWeekOdd);
+        return sp == null ? -1 : sp[0];
+    }
+
+    /** 这门课真正要上的最后一周（含）；周次认不出返回 -1 */
+    public int lastActiveWeek(Course c) {
+        int[] sp = spanOf(c.weekSpec, firstWeekOdd);
+        return sp == null ? -1 : sp[1];
+    }
+
+    /** 只看周次字符串：这一周是否上课（不需要 Context，便于测试） */
+    public static boolean activeIn(String spec, int week, boolean firstOdd) {
+        WSpec p = parseWeeks(spec);
         if (!p.weeks.contains(week)) return false;
         if (p.parity == 0) return true;
-        boolean odd = isOddWeek(week);
+        boolean odd = firstOdd ? (week % 2 == 1) : (week % 2 == 0);
         return p.parity == 1 ? odd : !odd;
+    }
+
+    /** 只看周次字符串：这门课的第一周与最后一周，返回 {first,last}；认不出返回 null */
+    public static int[] spanOf(String spec, boolean firstOdd) {
+        int first = -1, last = -1;
+        for (int w = 1; w <= 30; w++) {
+            if (activeIn(spec, w, firstOdd)) { if (first < 0) first = w; last = w; }
+        }
+        return first > 0 ? new int[]{first, last} : null;
+    }
+
+    /** 某一周是否还该出现这门课（含“还没开始 / 已经上完”的排除） */
+    public boolean spansWeek(Course c, int week) {
+        int a = firstActiveWeek(c), b = lastActiveWeek(c);
+        return a > 0 && week >= a && week <= b;
     }
 
     public ArrayList<Course> activeOn(int week, int day) {

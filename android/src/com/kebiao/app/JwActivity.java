@@ -130,13 +130,20 @@ public class JwActivity extends Activity {
                     + "var a=g(document),h=a.h,t=a.t,kb=a.kb,k2=a.kb2,k3=a.kb3,n=0;"
                     + "if(k2.length===0&&kb.length>0){k2=kb;}"
                     + "if(k3.length===0)k3=k2;"
-                    + "try{for(var i=0;i<window.frames.length;i++){try{"
-                    + "var b=g(window.frames[i].document);n++;"
-                    + "if(b.h)h+='\\n<!--FRAME-->\\n'+b.h;"
+                    // 老正方/URP 常是 frameset 套 frameset：递归往下找，最多 3 层、12 个框架
+                    + "var seen=0;"
+                    + "function scan(w,depth){if(depth>2||seen>12)return;"
+                    + "var nf=0;try{nf=w.frames.length;}catch(e){return;}"
+                    + "for(var i=0;i<nf;i++){if(seen>12)return;seen++;"
+                    + "var f=null;try{f=w.frames[i];}catch(e){continue;}"
+                    + "var b=null;try{b=g(f.document);n++;}catch(e){b=null;}"
+                    + "if(b){if(b.h)h+='\\n<!--FRAME-->\\n'+b.h;"
                     + "if(b.t)t+='\\n'+b.t;"
                     + "if(b.kb2&&b.kb2.length>40)k2+=b.kb2;"
                     + "if(b.kb3&&b.kb3.length>40)k3+=b.kb3;"
-                    + "if(kb.length===0&&b.kb&&b.kb.length>40)kb=b.kb;}catch(e){}}}catch(e){}"
+                    + "if(kb.length===0&&b.kb&&b.kb.length>40)kb=b.kb;}"
+                    + "try{scan(f,depth+1);}catch(e){}}}"
+                    + "try{scan(window,0);}catch(e){}"
                     + "return JSON.stringify({h:h,t:t,kb:kb,kb2:k2,kb3:k3,fr:n,url:location.href,"
                     + "j:(window.__kbJ||[]).join('\\n')});})()";
 
@@ -187,6 +194,19 @@ public class JwActivity extends Activity {
         super.onCreate(b);
         sp = getSharedPreferences("kebiao_jw", Context.MODE_PRIVATE);
         setContentView(build());
+        // 首次进入给一次三步引导：不少同学卡在“找不到教务系统入口 / 不知道该在哪一页点导入”
+        if (!sp.getBoolean("jwGuideShown", false)) {
+            sp.edit().putBoolean("jwGuideShown", true).apply();
+            new AlertDialog.Builder(this)
+                    .setTitle("教务系统导入怎么用")
+                    .setMessage("① 先选学校或输入网址，打开教务系统\n"
+                            + "② 用学号密码登录，点到「学生课表查询」，让课表完整显示出来\n"
+                            + "③ 点顶部「导入本页课表」\n\n"
+                            + "打不开、或找不到教务系统在哪：停在官网首页点「找入口」，"
+                            + "会自动列出可能是教务系统的链接；也可以点「学校」按校名搜索。")
+                    .setPositiveButton("知道了", null)
+                    .show();
+        }
 
         String last = sp.getString("url", "");
         if (last.length() == 0) last = PRESET;
@@ -232,17 +252,17 @@ public class JwActivity extends Activity {
         });
         top.addView(school);
 
-        TextView refresh = tv("刷新", 12.5f, BLUE, true);
-        refresh.setPadding(dp(8), dp(6), dp(4), dp(6));
-        refresh.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { web.reload(); }
+        TextView entry = tv("找入口", 12.5f, BLUE, true);
+        entry.setPadding(dp(8), dp(6), dp(4), dp(6));
+        entry.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { findEntry(); }
         });
-        top.addView(refresh);
+        top.addView(entry);
 
         TextView diag = tv("诊断", 12.5f, SUB, true);
-        diag.setPadding(dp(8), dp(6), dp(4), dp(6));
+        diag.setPadding(dp(8), dp(6), dp(2), dp(6));
         diag.setOnClickListener(new View.OnClickListener() {
-            @Override public void onClick(View v) { grab(); }
+            @Override public void onClick(View v) { showDiag(true); }
         });
         top.addView(diag);
         root.addView(top, new LinearLayout.LayoutParams(MATCH, WRAP));
@@ -273,10 +293,24 @@ public class JwActivity extends Activity {
             @Override public void onClick(View v) {
                 String u = urlEt.getText().toString().trim();
                 if (u.length() == 0) { toast("先输入教务系统网址，或点右上角「学校」选一个"); return; }
+                // 输入的是中文校名而不是网址：直接跳去选学校，省得用户自己找域名
+                if (hasCJK(u)) { pickSchool(u); return; }
                 openSmart(u);
             }
         });
         urlRow.addView(open);
+
+        TextView reload = tv("⟳", 15, BLUE, true);
+        reload.setGravity(Gravity.CENTER);
+        reload.setBackground(Ui.roundStroke(0xFFF5F8FC, dp(9), Math.max(1, dp(1)), 0xFFE7ECF3));
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(dp(34), dp(40));
+        rlp.leftMargin = dp(6);
+        reload.setLayoutParams(rlp);
+        reload.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { web.reload(); }
+        });
+        urlRow.addView(reload);
+
         root.addView(urlRow, new LinearLayout.LayoutParams(MATCH, WRAP));
 
         status = tv("① 登录教务系统　② 打开课表页　③ 导入本页课表", 11.5f, SUB, false);
@@ -409,7 +443,9 @@ public class JwActivity extends Activity {
      * 有内置入口的标「直达」，其余点「搜索」在应用内搜「校名 + 教务系统」，
      * 点进学校教务系统登录后回来点 ② 即可 —— 这样任何学校都有入口。
      */
-    private void pickSchool() {
+    private void pickSchool() { pickSchool(null); }
+
+    private void pickSchool(final String prefill) {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(dp(16), dp(10), dp(16), 0);
@@ -526,6 +562,10 @@ public class JwActivity extends Activity {
             }
         });
 
+        if (prefill != null && prefill.length() > 0) {
+            q.setText(prefill);
+            q.setSelection(q.getText().length());
+        }
         refresh.run();
         dlg.show();
         q.requestFocus();
@@ -574,7 +614,11 @@ public class JwActivity extends Activity {
         new Thread(new Runnable() {
             @Override public void run() {
                 String hit = first;
+                // 候选有十几个，逐个全试太慢：先试前 8 个，限时 20 秒，有就停
+                long deadline = System.currentTimeMillis() + 20000;
+                int tried = 0;
                 for (String u : cs) {
+                    if (tried++ >= 8 || System.currentTimeMillis() > deadline) break;
                     if (reachable(u)) { hit = u; break; }
                 }
                 final String h = hit;
@@ -669,10 +713,23 @@ public class JwActivity extends Activity {
     private int lastFrames = 0;
 
     private void grab() {
-        toast("正在读取页面…");
+        uiToast("正在读取页面…");
         web.evaluateJavascript(JS_GRAB, new ValueCallback<String>() {
             @Override public void onReceiveValue(String value) {
-                String json = unquote(value);
+                final String json = unquote(value);
+                uiStatus("正在识别页面内容…");
+                // 解析放到后台线程：大页面（上百 KB）在 UI 线程解析会明显卡一下
+                new Thread(new Runnable() {
+                    @Override public void run() {
+                        parseGrab(json);
+                    }
+                }).start();
+            }
+        });
+    }
+
+    /** 抓取结果 → 课程（在后台线程跑，界面更新都回到主线程） */
+    private void parseGrab(String json) {
                 String html = "", text = "", kb = "", k2 = "", k3 = "", blob = "";
                 int frames = 0;
                 if (json != null && json.length() > 0) {
@@ -692,13 +749,19 @@ public class JwActivity extends Activity {
                 saveDebug(html, text);
 
                 // 第①路（优先）：每格压成单行的“干净表格”，按“文字顺序”硬拆字段
-                int ppd = Store.get(JwActivity.this).periodsPerDay;
+                Store s0 = Store.get(JwActivity.this);
+                int ppd = s0.periodsPerDay;
+                // 页面只写“08:00-09:40”这类时间时，按用户设置的作息表反推节次
+                String[] tStarts = new String[s0.timeStart.length];
+                String[] tEnds = new String[s0.timeEnd.length];
+                System.arraycopy(s0.timeStart, 0, tStarts, 0, s0.timeStart.length);
+                System.arraycopy(s0.timeEnd, 0, tEnds, 0, s0.timeEnd.length);
                 ArrayList<HtmlImporter.Item> items = new ArrayList<HtmlImporter.Item>();
                 // 第⓪路：「列表」视图（星期 / 节次 / 课表信息）字段最全，先认它
                 boolean listView = ListImporter.looksLikeList(text) || ListImporter.looksLikeList(k3);
                 if (listView) {
                     // 列表视图字段最全，直接用它的结果，不再和网格解析混在一起（混了会把标题读成课）
-                    items = ListImporter.parse(html.length() > 0 ? html : k3, text, ppd);
+                    items = ListImporter.parse(html.length() > 0 ? html : k3, text, ppd, tStarts, tEnds);
                 }
                 if (k3.length() > 40 && items.isEmpty() && !listView) {
                     items = GluedImporter.parse(k3, ppd);       // 按块级结构带分隔的版本，最准
@@ -707,22 +770,22 @@ public class JwActivity extends Activity {
                 if (k2.length() > 40 && !listView) {
                     items = HtmlImporter.union(items, GluedImporter.parse(k2, ppd));
                     Consistency.pending.addAll(GluedImporter.warnings);
-                    items = HtmlImporter.union(items, HtmlImporter.parseAll(k2, text));
+                    items = HtmlImporter.union(items, HtmlImporter.parseAll(k2, text, tStarts, tEnds));
                 }
                 // 第②路：原始表格结构 + 逐表 + 文字分列 + 卡片式
                 if (items.isEmpty()) {
                     String src = kb.length() > 0 ? kb + "\n" + html : html;
-                    items = HtmlImporter.parseAll(src, text);
+                    items = HtmlImporter.parseAll(src, text, tStarts, tEnds);
                 }
                 // 第③路：把“干净表格”剥成纯文本，按行/分列再认一遍（只补不覆盖）
                 if (k2.length() > 40) {
                     String plain = HtmlImporter.toText(k2);
-                    ArrayList<HtmlImporter.Item> more = HtmlImporter.parseAll("", plain);
+                    ArrayList<HtmlImporter.Item> more = HtmlImporter.parseAll("", plain, tStarts, tEnds);
                     if (!more.isEmpty()) items = HtmlImporter.union(items, more);
                     ArrayList<Store.Course> pc =
                             PdfImporter.parsePlainText(plain, Store.get(JwActivity.this).periodsPerDay);
                     if (!pc.isEmpty()) {
-                        if (items.isEmpty()) { deliverCourses(pc); return; }
+                        if (items.isEmpty()) { uiDeliverCourses(pc); return; }
                         items = HtmlImporter.union(items, toItems(pc));
                     }
                 }
@@ -740,26 +803,40 @@ public class JwActivity extends Activity {
                     // 复核：同一节的课如果读出了两个地点/两个老师，回到页面原文修正
                     ArrayList<String> cw = Consistency.fix(items, text);
                     if (!cw.isEmpty()) {
-                        status.setText("已按页面原文校正 " + cw.size() + " 处地点/教师冲突");
+                        uiStatus("已按页面原文校正 " + cw.size() + " 处地点/教师冲突");
+                    }
+                    if (items.size() > 0) {
+                        int withWeeks = 0, withRoom = 0, withTeacher = 0;
+                        ArrayList<Store.Course> probe = new ArrayList<Store.Course>();
+                        for (HtmlImporter.Item it : items) {
+                            if (it.weekSpec != null && it.weekSpec.length() > 0
+                                    && !"1-30".equals(it.weekSpec)) withWeeks++;
+                            if (it.room != null && it.room.length() > 0) withRoom++;
+                            if (it.teacher != null && it.teacher.length() > 0) withTeacher++;
+                        }
+                        uiStatus("识别到 " + items.size() + " 门课"
+                                + (withWeeks > 0 ? " · " + withWeeks + " 门有明确周次" : "")
+                                + (withRoom > 0 ? " · " + withRoom + " 门有教室" : "")
+                                + (withTeacher > 0 ? " · " + withTeacher + " 门有教师" : ""));
                     }
                     if (items.size() <= 3) {
-                        status.setText("只读到 " + items.size() + " 门（页面文字 " + text.length()
+                        uiStatus("只读到 " + items.size() + " 门（页面文字 " + text.length()
                                 + " 字），可能不全；建议点「输出PDF」那条路更准");
                     }
-                    deliverItems(items);
+                    uiDeliverItems(items);
                     return;
                 }
                 if (text.length() < 120) {
-                    status.setText("页面几乎没内容（" + text.length()
-                            + " 字）：可能还没登录/课表还没加载出来，等表格显示完整再点 ②");
+                    uiStatus("页面几乎没内容（" + text.length()
+                            + " 字）：还没登录，或课表还没显示出来。先登录、点到「学生课表查询」"
+                            + "让表格完整显示，再点「导入本页课表」。\n"
+                            + "如果现在停在的是学校官网首页，点顶部「找入口」直接跳教务系统。");
                 }
                 // 最后退化到整页纯文本课程行
                 ArrayList<Store.Course> cs =
                         PdfImporter.parsePlainText(text, Store.get(JwActivity.this).periodsPerDay);
-                if (!cs.isEmpty()) { deliverCourses(cs); return; }
-                showDiag(true);
-            }
-        });
+                if (!cs.isEmpty()) { uiDeliverCourses(cs); return; }
+                uiDiag();
     }
 
     /** 导入成功后记住“这所学校用的是哪个域名”，下次直接进，不用再搜 */
@@ -787,6 +864,118 @@ public class JwActivity extends Activity {
             out.add(it);
         }
         return out;
+    }
+
+    /**
+     * 在当前的学校官网页面上找“教务系统入口”：
+     * 很多学校的教务系统没有独立好记的域名，都在官网“教务处 → 教务管理系统”里，
+     * 用户手动翻很容易找不到，这里按链接文字打分给出最可能的几个。
+     */
+    private static final String JS_FIND_ENTRY =
+            "(function(){var kw=[[/(教务管理系统|教务系统|教务平台|教务在线|学生教务)/,100],"
+                    + "[/网上选课|选课系统/,80],[/教务/,60],[/教学管理|教学服务|教学平台/,50],"
+                    + "[/学生登录|学生端|统一身份|统一认证|URP|强智|正方|青果|汇文|新教务/,40],"
+                    + "[/成绩查询|课表查询|培养方案/,25]];"
+                    + "var out=[],seen={};var as=document.querySelectorAll('a');"
+                    + "for(var i=0;i<as.length;i++){var a=as[i];"
+                    + "var t=(a.innerText||a.textContent||'').replace(/\\s/g,'');"
+                    + "if(!t||t.length>20)continue;var u=a.href||'';"
+                    + "if(!/^https?:/i.test(u))continue;"
+                    + "if(/\\.(jpg|png|gif|pdf|doc|docx|xls|xlsx|zip)$/i.test(u))continue;"
+                    + "if(seen[u])continue;var sc=0;"
+                    + "for(var k=0;k<kw.length;k++){if(kw[k][0].test(t)){sc=kw[k][1];break;}}"
+                    + "if(sc<=0)sc=10*((/教务|教学/.test(u))?1:0);"
+                    + "if(sc<=0)continue;seen[u]=1;out.push({t:t.slice(0,20),u:u,s:sc});}"
+                    + "out.sort(function(a,b){return b.s-a.s;});"
+                    + "return JSON.stringify(out.slice(0,8));})()";
+
+    /** 点「找入口」：把当前页里像教务系统的链接列出来，用户点一下直接跳过去 */
+    private void findEntry() {
+        toast("正在本页找教务系统入口…");
+        web.evaluateJavascript(JS_FIND_ENTRY, new ValueCallback<String>() {
+            @Override public void onReceiveValue(String value) {
+                String json = unquote(value);
+                final ArrayList<String> labels = new ArrayList<String>();
+                final ArrayList<String> urls = new ArrayList<String>();
+                try {
+                    JSONArray arr = new JSONArray(json == null ? "[]" : json);
+                    for (int i = 0; i < arr.length() && i < 8; i++) {
+                        JSONObject o = arr.optJSONObject(i);
+                        if (o == null) continue;
+                        String t = o.optString("t", "");
+                        String u = o.optString("u", "");
+                        if (u.length() < 8) continue;
+                        urls.add(u);
+                        labels.add(t + "\n" + shortUrl(u));
+                    }
+                } catch (Exception ignored) {}
+                if (urls.isEmpty()) {
+                    status.setText("这一页没找到教务入口链接。可以：回到学校官网首页再点「找入口」，"
+                            + "或直接输入教务系统网址（如 jw.xxx.edu.cn）。");
+                    toast("本页没找到教务入口");
+                    return;
+                }
+                String[] items = labels.toArray(new String[labels.size()]);
+                new AlertDialog.Builder(JwActivity.this)
+                        .setTitle("找到 " + urls.size() + " 个可能是教务系统的入口")
+                        .setItems(items, new DialogInterface.OnClickListener() {
+                            @Override public void onClick(DialogInterface d, int which) {
+                                load(urls.get(which));
+                            }
+                        })
+                        .setNegativeButton("取消", null)
+                        .show();
+            }
+        });
+    }
+
+    private static boolean hasCJK(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c >= 0x4E00 && c <= 0x9FA5) return true;
+        }
+        return false;
+    }
+
+    /* ---- 后台线程解析时，界面更新统一 post 回主线程 ---- */
+
+    private void uiStatus(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { status.setText(msg); }
+        });
+    }
+
+    private void uiToast(final String msg) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { toast(msg); }
+        });
+    }
+
+    private void uiDeliverItems(final ArrayList<HtmlImporter.Item> items) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { deliverItems(items); }
+        });
+    }
+
+    private void uiDeliverCourses(final ArrayList<Store.Course> cs) {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { deliverCourses(cs); }
+        });
+    }
+
+    private void uiDiag() {
+        runOnUiThread(new Runnable() {
+            @Override public void run() { showDiag(true); }
+        });
+    }
+
+    private static String shortUrl(String u) {
+        try {
+            String t = u.replace("https://", "").replace("http://", "");
+            return t.length() > 46 ? t.substring(0, 45) + "…" : t;
+        } catch (Exception e) {
+            return u;
+        }
     }
 
     /** 点页面上的“输出PDF”，由 DownloadListener 接住，再交给 PDF 解析（最准的一条路） */

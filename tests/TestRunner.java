@@ -82,6 +82,15 @@ public class TestRunner {
         // ⑩ 版本号比较（自动检查更新的判断依据）
         checkVersion();
 
+        // ⑪ 适配增强：时间推节次 / 字段别名 / 英文表头 / 单双周
+        checkTimeRows(dir);
+        checkListAlias(dir);
+        checkEnglishHeader(dir);
+        checkParity(dir);
+        checkTimeMap();
+        checkWeekSpan();
+        checkTransposed(dir);
+
         // ⑨ 作息时间自动顺延（45 分钟一节课 + 10 分钟课间）
         checkCascade();
 
@@ -332,6 +341,174 @@ public class TestRunner {
         }
         if (ok) { pass++; log.add("PASS  版本号比较：12 组新旧判断 + 去前缀 + 异常输入"); }
         else { fail++; log.add("FAIL  版本号比较：" + d); }
+    }
+
+
+    /** 与 App 默认作息一致：12 节，上午 4 节、下午 4 节、晚上 4 节 */
+    private static String[][] defTimes() {
+        String[] st = {"08:00", "08:55", "10:00", "10:55", "14:00", "14:55",
+                "16:00", "16:55", "19:00", "19:55", "20:50", "21:45"};
+        String[] en = {"08:45", "09:40", "10:45", "11:40", "14:45", "15:40",
+                "16:45", "17:40", "19:45", "20:40", "21:35", "22:30"};
+        return new String[][]{st, en};
+    }
+
+    /** 行首只写时间（08:00-09:40）的课表：要按作息表换算成节次 */
+    private static void checkTimeRows(String dir) throws Exception {
+        String html = read(new File(dir, "time_rows.html"));
+        String text = HtmlImporter.toText(html);
+        String[][] t = defTimes();
+        ArrayList<HtmlImporter.Item> items = HtmlImporter.parseAll(html, text, t[0], t[1]);
+        verify("time_rows.html（时间行→节次）", items, new String[]{
+                "高等数学A@1@1-2@张建国@教三楼201",
+                "物理化学@2@3-4@王海涛@化工楼C110",
+                "材料科学基础@3@5-6@陈立新@材料楼A402",
+                "线性代数@5@9-10@赵敏@教二楼105"});
+    }
+
+    /** 列表视图用别名（周次/任课教师/教学地点）且只写上课时间 */
+    private static void checkListAlias(String dir) throws Exception {
+        String html = read(new File(dir, "list_alias.html"));
+        String text = HtmlImporter.toText(html);
+        String[][] t = defTimes();
+        ArrayList<HtmlImporter.Item> items = ListImporter.parse(html, text, 12, t[0], t[1]);
+        verify("list_alias.html（字段别名+时间）", items, new String[]{
+                "高等数学A@1@1-2@张建国@教三楼201",
+                "物理化学@2@3-4@王海涛@化工楼C110",
+                "线性代数@5@9-10@赵敏@教二楼105"});
+    }
+
+    /** 表头是英文星期 */
+    private static void checkEnglishHeader(String dir) throws Exception {
+        String html = read(new File(dir, "en_header.html"));
+        String text = HtmlImporter.toText(html);
+        ArrayList<HtmlImporter.Item> items = HtmlImporter.parseAll(html, text);
+        verify("en_header.html（英文表头）", items, new String[]{
+                "大学物理@1@1-2@孙磊@理科楼301",
+                "程序设计基础@2@3-4@周颖@信息楼B202"});
+    }
+
+    /** “1-16周 单双周”=每周都上，不能变成“双周” */
+    private static void checkParity(String dir) throws Exception {
+        String html = read(new File(dir, "parity.html"));
+        StringBuilder d = new StringBuilder();
+        boolean ok = true;
+        String html2 = html;
+        ArrayList<HtmlImporter.Item> items = HtmlImporter.parseAll(html2, HtmlImporter.toText(html2));
+        String a = null, b = null;
+        for (HtmlImporter.Item it : items) {
+            if (it.name.equals("大学英语(二)")) a = it.weekSpec;
+            if (it.name.equals("体育(三)")) b = it.weekSpec;
+        }
+        if (a == null || a.indexOf("单") >= 0 || a.indexOf("双") >= 0
+                || !a.replace("周", "").equals("1-16")) {
+            ok = false; d.append("单双周被判成 ").append(a).append("; ");
+        }
+        if (b == null || !b.endsWith("(单)")) { ok = false; d.append("单周被判成 ").append(b).append("; "); }
+        if (ok) pass++;
+        else fail++;
+        log.add((ok ? "PASS" : "FAIL") + "  parity.html（单双周不误判）" + (ok ? "" : "：" + d));
+    }
+
+    /**
+     * 转置表：星期在行首、节次在表头（URP 常见）
+     */
+    private static void checkTransposed(String dir) throws Exception {
+        String html = read(new File(dir, "transposed.html"));
+        ArrayList<HtmlImporter.Item> items = HtmlImporter.parseAll(html, HtmlImporter.toText(html));
+        verify("transposed.html（转置表）", items, new String[]{
+                "高等数学@1@1-2@李明@教三201",
+                "大学英语@1@5-6@王芳@外语楼305",
+                "大学物理@2@3-4@赵强@理科楼401",
+                "体育@2@7-8@刘伟@田径场"});
+    }
+
+    /**
+     * 开课区间：单周的课过了最后一周就不能再出现（第17周以后不许有这门课的任何信息）；
+     * 周跨度只算真正要上的第一周到最后一节，不把偶数周算进去。
+     */
+    private static void checkWeekSpan() {
+        boolean ok = true;
+        StringBuilder d = new StringBuilder();
+
+        // 单周 1-16：真正上 1,3,…,15，第16、17周都不上
+        String odd = "1-16周(单)";
+        int[] sp = Store.spanOf(odd, true);
+        if (sp == null || sp[0] != 1 || sp[1] != 15) {
+            ok = false; d.append("单周1-16 区间=").append(sp == null ? "null" : sp[0] + "-" + sp[1]).append("; ");
+        }
+        if (!Store.activeIn(odd, 15, true) || Store.activeIn(odd, 16, true)
+                || Store.activeIn(odd, 17, true) || Store.activeIn(odd, 2, true)) {
+            ok = false; d.append("单周1-16 周次判定错; ");
+        }
+
+        // 双周 1-16：真正上 2,4,…,16，第17周不上
+        String ev = "1-16周(双)";
+        sp = Store.spanOf(ev, true);
+        if (sp == null || sp[0] != 2 || sp[1] != 16) { ok = false; d.append("双周区间错; "); }
+        if (!Store.activeIn(ev, 16, true) || Store.activeIn(ev, 15, true) || Store.activeIn(ev, 18, true)) {
+            ok = false; d.append("双周判定错; ");
+        }
+
+        // 全周 1-16：16 上，17 不上
+        sp = Store.spanOf("1-16周", true);
+        if (sp == null || sp[0] != 1 || sp[1] != 16) { ok = false; d.append("全周区间错; "); }
+        if (!Store.activeIn("1-16周", 16, true) || Store.activeIn("1-16周", 17, true)) {
+            ok = false; d.append("全周越界仍显示; ");
+        }
+
+        // 分段带单双：2-6(双) + 10-12 → 2,4,6,10,11,12
+        String mix = "2-6周(双),10-12周";
+        sp = Store.spanOf(mix, true);
+        if (sp == null || sp[0] != 2 || sp[1] != 12) { ok = false; d.append("分段区间错; "); }
+        if (!Store.activeIn(mix, 4, true) || Store.activeIn(mix, 5, true)
+                || !Store.activeIn(mix, 11, true) || Store.activeIn(mix, 13, true)) {
+            ok = false; d.append("分段判定错; ");
+        }
+
+        // 第一周是双周时，单双换算要跟着变
+        if (!Store.activeIn("1-16周(单)", 2, false) || Store.activeIn("1-16周(单)", 1, false)) {
+            ok = false; d.append("首周为双时单双算错; ");
+        }
+
+        // 认不出周次：不能当成“一直上”
+        if (Store.spanOf("", true) != null || Store.spanOf(null, true) != null) {
+            ok = false; d.append("空周次被当成有效区间; ");
+        }
+
+        if (ok) pass++; else fail++;
+        log.add((ok ? "PASS" : "FAIL") + " 开课区间（单周过16周不再出现）" + (ok ? "" : "：" + d));
+    }
+
+    /** 时间→节次的换算本身：容差、单点时间、空作息、越界都不炸 */
+    private static void checkTimeMap() {
+        String[][] t = defTimes();
+        StringBuilder d = new StringBuilder();
+        boolean ok = true;
+        int[][] cases = {{1, 2, 0}, {3, 4, 1}, {5, 6, 2}, {9, 10, 3}};
+        String[] txt = {"08:00-09:40", "10:00-11:40", "14:00-15:40", "19:00-20:40"};
+        for (int i = 0; i < txt.length; i++) {
+            int[] r = TimeMap.periods(txt[i], t[0], t[1], 12);
+            if (r == null || r[0] != cases[i][0] || r[1] != cases[i][1]) {
+                ok = false;
+                d.append(txt[i]).append(" 换成 ").append(r == null ? "null" : (r[0] + "-" + r[1]))
+                        .append("，应为 ").append(cases[i][0]).append("-").append(cases[i][1]).append("; ");
+            }
+        }
+        // 系统写 7:55 也应对上第 1 节
+        int[] near = TimeMap.periods("07:55-08:40", t[0], t[1], 12);
+        if (near == null || near[0] != 1) { ok = false; d.append("7:55 未对上第 1 节; "); }
+        // 只有一个时刻：按 45 分钟一节算
+        int[] one = TimeMap.periods("08:00", t[0], t[1], 12);
+        if (one == null || one[0] != 1 || one[1] != 1) { ok = false; d.append("单点时间换错; "); }
+        // 认不出的、空作息、越界时间都不许抛异常
+        if (TimeMap.periods("很久以前", t[0], t[1], 12) != null) { ok = false; d.append("乱文字也换出了节次; "); }
+        if (TimeMap.periods("08:00-09:40", null, null, 12) != null) { ok = false; d.append("空作息也换出了节次; "); }
+        int[] late = TimeMap.periods("23:30-23:59", t[0], t[1], 12);
+        if (late != null && late[0] > 12) { ok = false; d.append("越界时间超出 12 节; "); }
+        if (ok) pass++;
+        else fail++;
+        log.add((ok ? "PASS" : "FAIL") + "  TimeMap（时间→节次）" + (ok ? "" : "：" + d));
     }
 
     private static String read(File f) throws Exception {

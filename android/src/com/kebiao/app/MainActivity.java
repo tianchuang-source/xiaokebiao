@@ -25,6 +25,7 @@ import android.text.style.RelativeSizeSpan;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.DatePicker;
@@ -343,9 +344,23 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
         header.setVisibility(t == 2 ? View.GONE : View.VISIBLE);
         if (t != 2) updateHeader();
         updateNav();
-        if (t == 0) content.addView(buildAgenda());
-        else if (t == 1) content.addView(buildGrid());
-        else content.addView(buildMine());
+        View page;
+        if (t == 0) page = buildAgenda();
+        else if (t == 1) page = buildGrid();
+        else page = buildMine();
+        content.addView(page);
+        // 切换标签时内容轻轻淡入、往上托一点，比“硬切”舒服。
+        // 动画期间把内容缓存成一张硬件层纹理，避免整页每帧重新排版文字（课表页文字很多）。
+        if (Build.VERSION.SDK_INT >= 21) page.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        page.setAlpha(0f);
+        page.setTranslationY(dp(5));
+        page.animate().alpha(1f).translationY(0f)
+                .setDuration(170).setInterpolator(new DecelerateInterpolator(2f))
+                .withEndAction(new Runnable() {
+                    @Override public void run() {
+                        if (Build.VERSION.SDK_INT >= 21) page.setLayerType(View.LAYER_TYPE_NONE, null);
+                    }
+                }).start();
     }
 
     /* ================= 课表页 ================= */
@@ -770,7 +785,8 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
     private void showDisplayMenu() {
         final String[] items = new String[]{
                 "显示周末：" + (st.showWeekend ? "已显示" : "已隐藏"),
-                "显示非本周课程：" + (st.showOtherWeek ? "已显示（半透明）" : "已隐藏"),
+                "显示非本周课程：" + (st.showOtherWeek
+                        ? "已显示（半透明，仅在开课区间内）" : "已隐藏"),
                 "非本周课程透明度：" + st.otherWeekAlpha + "%",
                 "课表背景：" + (st.bgPath.length() > 0 ? "自定义照片" : "默认（纯白）"),
                 "背景淡化程度：" + st.bgDim + "%",
@@ -2217,7 +2233,8 @@ public class MainActivity extends Activity implements TimetableView.OnCourseTap 
                         if (txt.trim().length() == 0) { toast("内容是空的"); return; }
                         // 先按课表版式识别（表格/分列/卡片式），都不行再按课程行识别
                         ArrayList<Store.Course> list = new ArrayList<Store.Course>();
-                        ArrayList<HtmlImporter.Item> its = HtmlImporter.parseAll(txt, txt);
+                        ArrayList<HtmlImporter.Item> its =
+                                HtmlImporter.parseAll(txt, txt, st.timeStart, st.timeEnd);
                         for (int k = 0; k < its.size(); k++) {
                             HtmlImporter.Item it = its.get(k);
                             Store.Course c = new Store.Course(it.name, it.day,
