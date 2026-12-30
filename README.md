@@ -96,10 +96,10 @@
 
 ```json
 {
-  "version": "1.2",
-  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.2",
-  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.2/xiaokebiao-1.2.apk",
-  "size": 2552631,
+  "version": "1.3",
+  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.3",
+  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.3/xiaokebiao-1.3.apk",
+  "size": 2556727,
   "notes": "更新说明，会显示在更新弹窗里"
 }
 ```

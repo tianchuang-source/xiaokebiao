@@ -1,7 +1,7 @@
 {
-  "version": "1.2",
-  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.2",
-  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.2/xiaokebiao-1.2.apk",
-  "size": 2552631,
-  "notes": "v1.2\n\n· 识别更稳：新增转置课表（星期在行首、节次在表头）、只写时间不写节次也能按作息表反推节次；表头支持 周一/星期1/MON 等写法，节次支持 1、2 / ①② / Ⅰ-Ⅱ\n· 适配更强：嵌套 iframe 递归抓取（最多 3 层）、官网「找入口」自动列出教务系统候选、常见子域与根路径自动探测\n· 周次更准：单周 1-16 周的课过了最后一周不再出现；非本周课程默认不显示，打开也只在本课开课区间内垫底\n· 更流畅：课表每帧排版/日期/对象全部缓存并做 vsync 对齐，滑动与切周不再掉帧\n· 更好看：页面切换、标签切换、设置二级弹窗都有过场动画\n· 覆盖安装，课表与设置都不会丢"
+  "version": "1.3",
+  "page": "https://github.com/tianchuang-source/xiaokebiao/releases/tag/v1.3",
+  "apk": "https://github.com/tianchuang-source/xiaokebiao/releases/download/v1.3/xiaokebiao-1.3.apk",
+  "size": 2556727,
+  "notes": "v1.3\n\n· 我的页重做：6 张卡 25 行压成 1 张学期卡 + 5 张卡 16 行，原来散开的学期、小组件、关于设置都收进二级弹窗，一眼能找到要改的那一项\n· 学期卡：现在显示本周是第几周、本周日期范围、单双周，点一下就能改学期名称、开学日期、当前周\n· 更好看：卡片统一留白与投影、标题加色条，行内文字分主次、值过长自动省略，开关状态改用绿/灰胶囊，扫一眼就知道开没开\n· 更好点：所有设置行加了按压水波纹，点下去有回应\n· 覆盖安装，课表与设置都不会丢"
 }
